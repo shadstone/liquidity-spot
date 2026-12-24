@@ -3,55 +3,90 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Practice a fictional HNS trade, see how escrow fees work and learn when to pause a trade. No wallet or sign-in required.">
     <title>Community escrow demo | Liquidity.spot</title>
     <link rel="stylesheet" href="/static/css/escrow-demo.css">
     <script defer src="/static/js/escrow-demo.js"></script>
 </head>
 <body>
-<main>
-    <nav><a href="/p2p">← Back to live marketplace</a><button type="button" id="reset">Start over</button></nav>
-    <header>
-        <span class="tag">Practice only · Never send money</span>
+<header id="bar">
+    <div class="bar wrap">
+        <strong class="brand">Liquidity<span>.spot</span></strong>
+        <span class="tag"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM12 8v4m0 4v.1"/></svg>Practice only · Never send money</span>
+        <button type="button" id="reset" aria-haspopup="dialog" hidden>Start over</button>
+    </div>
+</header>
+<main class="wrap">
+    <div class="intro">
         <h1>Try community escrow</h1>
-        <p>Play each role in a fictional trade. Nothing here changes your account or a live listing. Reloading clears the exercise.</p>
-    </header>
+        <p>Play every role in a fictional 1,000 HNS trade. No wallet or sign-in needed.</p>
+    </div>
     <noscript>Enable JavaScript to try the walkthrough. Real escrow is disabled.</noscript>
     <div id="exercise" hidden>
-        <section class="terms" aria-label="Example terms">
-            <div>Buyer receives<strong>1,000 HNS</strong></div>
-            <div>Buyer pays seller<strong>0.001 BTC</strong></div>
-            <div>Seller deposits<strong id="deposit">1,005 HNS</strong></div>
-            <div>Provider fee<strong id="fee">5 HNS</strong></div>
-        </section>
-        <article>
-            <div class="stage">
-                <div class="row"><strong id="role"></strong><span id="counter"></span></div>
-                <progress id="progress" aria-label="Steps completed" value="0" max="11"></progress>
-                <div aria-live="polite" aria-atomic="true">
-                    <h2 id="title"></h2>
-                    <p id="detail"></p>
-                </div>
-                <label id="quote" hidden>Example fee paid by the HNS seller
-                    <select id="rate">
-                        <option value="25">0.25% · 2.5 HNS</option>
-                        <option value="50" selected>0.5% · 5 HNS</option>
-                        <option value="100">1% · 10 HNS</option>
-                    </select>
-                </label>
-                <div class="actions">
-                    <button id="next" type="button"></button>
-                    <button id="pause" type="button">Try a dispute</button>
-                </div>
+        <section id="stage" aria-labelledby="title">
+            <div class="row">
+                <span id="phase"></span>
+                <span id="counter"></span>
             </div>
-            <aside>
+            <progress id="progress" aria-label="Steps completed" value="0" max="11"></progress>
+            <div id="scene" tabindex="-1" role="group" aria-labelledby="role title" aria-describedby="detail tip">
+                <div class="actor">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg>
+                    <span id="role"></span>
+                </div>
+                <h2 id="title"></h2>
+                <p id="detail"></p>
+            </div>
+            <div id="quote" hidden>
+                <label for="rate">Fee paid by the HNS seller</label>
+                <select id="rate" aria-describedby="calculation">
+                    <option value="25">0.25% · 2.5 HNS</option>
+                    <option value="50" selected>0.5% · 5 HNS</option>
+                    <option value="100">1% · 10 HNS</option>
+                </select>
+                <p id="calculation" aria-live="polite"></p>
+            </div>
+            <div class="advice">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6"/></svg>
+                <p id="tip"></p>
+            </div>
+            <div class="actions">
+                <button type="button" id="next"></button>
+                <button type="button" id="pause" hidden>Try a dispute</button>
+            </div>
+        </section>
+        <aside aria-label="Practice trade summary">
+            <section class="summary">
+                <div class="row"><h2>Example trade</h2><span class="pair">HNS / BTC</span></div>
+                <dl>
+                    <div><dt>Seller → Provider</dt><dd id="deposit">1,005 HNS</dd></div>
+                    <div><dt>Buyer → Seller</dt><dd>0.001 BTC</dd></div>
+                    <div><dt>Provider → Buyer</dt><dd>1,000 HNS</dd></div>
+                </dl>
+                <div class="fee">
+                    <div class="row"><span>Seller’s fee <span id="percent"></span></span><strong id="fee">5 HNS</strong></div>
+                    <p id="earnings"></p>
+                </div>
+            </section>
+            <section class="history">
                 <h2>Practice record</h2>
-                <p id="earnings"></p>
-                <ol id="record"></ol>
-                <p id="empty">Start by reviewing the fictional provider.</p>
-            </aside>
-        </article>
+                <p id="empty">Your steps will appear here. Reloading clears this exercise.</p>
+                <ol id="record" reversed aria-label="Newest action first"></ol>
+            </section>
+        </aside>
     </div>
-    <footer>Real escrow is disabled on Liquidity.spot. Live trades are direct P2P. A badge, screenshot or chat message cannot confirm payment. Never follow escrow instructions sent in chat.</footer>
 </main>
+<footer class="wrap">
+    <p><strong>Real escrow is disabled.</strong> Live trades are direct P2P. Ignore anyone offering “official” escrow in a private message.</p>
+    <a href="/p2p">← Back to live marketplace</a>
+</footer>
+<dialog id="restart" aria-labelledby="restarttitle" aria-describedby="restartdetail">
+    <h2 id="restarttitle">Start over?</h2>
+    <p id="restartdetail">This clears the practice record and resets the fee to 0.5%.</p>
+    <div class="actions">
+        <button id="keep" type="button" autofocus>Keep practicing</button>
+        <button id="confirmreset" type="button">Start over</button>
+    </div>
+</dialog>
 </body>
 </html>

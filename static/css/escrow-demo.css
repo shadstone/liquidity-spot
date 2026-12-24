@@ -1,41 +1,154 @@
 * { box-sizing: border-box }
-:root { color-scheme: dark; --mint: #95e8ba; --line: #355850 }
-body { margin: 0; background: #081d19; color: #f5faf8; font: 1rem/1.55 system-ui, sans-serif }
-main { width: min(64rem, 92%); margin: auto; padding-bottom: 3rem }
-nav, .row, .actions { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap }
-nav { padding: 1rem 0; border-bottom: 1px solid var(--line) }
-a, .row strong { color: var(--mint) }
-header { margin: clamp(1.3rem, 4vw, 3rem) 0 1.5rem }
-h1, h2, p { margin: .55rem 0 }
-h1, h2 { line-height: 1.16; letter-spacing: -.03em }
-h1 { font-size: clamp(2rem, 6vw, 3.3rem) }
-h2 { font-size: clamp(1.4rem, 4vw, 2rem) }
-p, .row span, aside, footer { color: #c2d6d1 }
-header p { max-width: 45rem }
-.tag { display: inline-block; font-weight: 700; color: #ffe5a1; background: #3d321c; padding: .35rem .85rem; border-radius: 2rem; font-size: .9rem }
-.terms, article { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem }
-.terms div, .stage, aside { padding: clamp(.9rem, 2.4vw, 1.55rem); background: #10312b; border: 1px solid var(--line); border-radius: 1rem }
-.terms div { color: #bed3cb; font-size: .9rem }
-.terms strong { display: block; color: white; font-size: clamp(1rem, 2.2vw, 1.35rem); font-variant-numeric: tabular-nums }
-article { grid-template-columns: 1.8fr 1fr; margin-top: 1rem; align-items: start }
-aside { background: #0c2621 }
-aside h2 { font-size: 1.2rem; color: white }
-ol { padding-left: 1.3rem; font-size: .93rem }
-ol li { padding: .3rem 0 }
+[hidden] { display: none !important }
+:root {
+    color-scheme: dark;
+    --mint: #99efc3;
+    --line: #31564d;
+    --text: #c7dcd5;
+    --yellow: #ffde90;
+    --panel: #10332b;
+    --pad: clamp(1.25rem, 3vw, 2rem);
+}
+body {
+    margin: 0; background: #081d19; color: #f2fbf6;
+    font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere;
+}
+.wrap { width: min(65rem, 92%); margin-inline: auto }
+button, select, a {
+    display: inline-flex; justify-content: center; align-items: center;
+    min-height: 46px; font: inherit; font-weight: 650; color: var(--mint);
+    touch-action: manipulation; cursor: pointer;
+}
+button, select { border: 1px solid #699085; border-radius: .7rem; background: transparent; padding: .6rem 1rem }
+button:enabled:hover, select:hover { border-color: white }
+button:disabled { opacity: .55; cursor: default }
+:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px }
+svg { width: 1.2rem; height: 1.2rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+header { position: sticky; top: 0; z-index: 1; background: #081d19; border-bottom: 1px solid var(--line) }
+.row, .bar, .actions, dl div { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem }
+.bar { min-height: 66px }
+.brand { font-size: 1.2rem; letter-spacing: -.04em }
+.brand span, a { color: var(--mint) }
+.tag, .actor { display: inline-flex; align-items: center; gap: .45rem; font-weight: 700 }
+.tag { color: var(--yellow); font-size: .93rem }
+#reset { padding: .4rem .7rem; font-size: .94rem; border-color: transparent }
+#reset:enabled { text-decoration: underline; text-underline-offset: .2em }
+h1, h2, p, dl, dd { margin: 0 }
+h1, h2 { line-height: 1.12; letter-spacing: -.035em; text-wrap: balance }
+h1 { font-size: clamp(1.85rem, 4vw, 2.6rem); margin-bottom: .5rem }
+h2 { font-size: clamp(1.55rem, 3.2vw, 2.1rem) }
+p, dt, label, .row, ol { color: var(--text) }
+.intro { margin: clamp(1.5rem, 4vh, 2.75rem) 0 1.5rem }
+#exercise { display: grid; grid-template-columns: 1.64fr 1fr; gap: 1.25rem; align-items: start }
+#stage, aside, dialog {
+    border: 1px solid var(--line); border-radius: 1.15rem; background: var(--panel);
+    min-width: 0;
+}
+#stage { padding: var(--pad); scroll-margin-top: 76px }
+#stage .row { font-size: .93rem; font-variant-numeric: tabular-nums }
+#phase { font-weight: 700; color: var(--mint) }
+progress {
+    display: block; width: 100%; height: .4rem; background: #2f5349;
+    appearance: none; border: none; border-radius: 1rem; margin: .75rem 0 1.65rem; accent-color: var(--mint);
+}
+progress::-webkit-progress-bar { background: #2f5349; border-radius: 1rem }
+progress::-webkit-progress-value { background: var(--mint); border-radius: 1rem }
+progress::-moz-progress-bar { background: var(--mint); border-radius: 1rem }
+.actor { color: var(--mint); font-size: .96rem }
+#scene { outline: none; scroll-margin-top: 86px }
+#scene h2 { margin: .55rem 0 .85rem }
+#detail { font-size: 1.07rem; line-height: 1.55 }
+.advice {
+    display: flex; align-items: flex-start; gap: .7rem; margin: 1.2rem 0 1.5rem; padding: .9rem 1rem;
+    border-radius: .8rem; background: #09241e; font-size: .96rem;
+}
+.advice svg { color: var(--yellow); margin-top: .12rem }
+#stage[data-state=hold] { border-color: #b58947 }
+#stage[data-state=hold] :is(#phase, .actor) { color: var(--yellow) }
+#quote { margin-top: .8rem }
+#quote label { font-weight: 650 }
+select { display: block; width: 100%; background: #081d19; color: #fff; margin: .35rem 0; height: 48px }
+#calculation { color: var(--mint); font-variant-numeric: tabular-nums; font-weight: 650 }
+.actions { justify-content: flex-start; gap: .65rem }
+#next, #keep { background: var(--mint); color: #06291d; border-color: var(--mint) }
+#next:hover, #keep:hover { background: #b9ffda }
+#pause, #confirmreset { color: #ffcf9c; border-color: #ba9065 }
+aside { background: #0c2822; font-size: .97rem }
+.summary, .history { padding: 1.4rem }
+aside h2 { font-size: 1.2rem; color: white; letter-spacing: -.02em }
+.pair { font-size: .79rem; color: var(--mint); font-weight: 700; letter-spacing: .04em }
+dl { margin: 1rem 0 }
+dl div { padding: .44rem 0 }
+dd, #fee { font-variant-numeric: tabular-nums; font-weight: 700; color: white }
+.fee { border-top: 1px solid var(--line); padding-top: 1rem }
+#earnings { color: var(--mint); font-size: .91rem; margin-top: .3rem }
+.history { border-top: 1px solid var(--line) }
+ol, #empty { margin: .75rem 0 0; font-size: .92rem }
+ol:empty { display: none }
+ol { padding-left: 1.55rem }
+ol li { padding: .2rem 0 }
 li::marker { color: var(--mint) }
-progress { width: 100%; accent-color: var(--mint); height: .65rem; margin: .8rem 0 1rem }
-button, select { min-height: 44px; font: inherit; font-weight: 650; background: transparent; border: 1px solid #699085; color: white; border-radius: .7rem; padding: .6rem 1rem; cursor: pointer }
-button:hover { border-color: white }
-:focus-visible { outline: 3px solid #ffe5a1; outline-offset: 3px }
-#next { background: var(--mint); color: #06291d }
-#next:hover { background: #b9ffda }
-#pause { color: #ffcf9c; border-color: #ba9065 }
-.actions { margin-top: 1.6rem; justify-content: start }
-select { display: block; background: #081d19; width: 100%; margin-top: .35rem }
-footer { margin-top: 1.5rem; font-size: .93rem; max-width: 52rem }
-@media (max-width: 48rem) {
-    .terms { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-    article { grid-template-columns: 1fr }
+footer { margin: 1.5rem auto 0; border-top: 1px solid var(--line); padding: 1rem 0; font-size: .93rem }
+footer strong { color: var(--yellow) }
+dialog { width: min(92%, 28rem); color: white; padding: 1.5rem }
+dialog::backdrop { background: #010d0bd9 }
+dialog h2 { font-size: 1.6rem }
+dialog p { margin: .85rem 0 1.2rem }
+@media (max-width: 54rem) {
+    #exercise { grid-template-columns: minmax(0, 1fr); gap: .9rem }
+    .wrap { max-width: 39rem }
+    .summary, .history { padding: 1.1rem }
+    .bar { min-height: 54px }
+    .brand { display: none }
+    .tag { font-size: .84rem }
+    #reset { padding: .3rem .15rem; font-size: .87rem }
+    #stage { scroll-margin-top: 60px; padding: 1.2rem }
+    .intro { margin: 1.15rem 0 .95rem }
+    .intro p { font-size: .95rem }
+    progress { margin: .6rem 0 1.15rem }
+    .advice { margin: .9rem 0 1.1rem; padding: .8rem; font-size: .93rem }
+    #detail { font-size: 1rem; line-height: 1.45 }
+    #scene h2 { margin: .35rem 0 .65rem }
+}
+@media (max-width: 32rem) {
     .actions button { width: 100% }
-    nav { font-size: .9rem }
+    .tag svg { display: none }
+}
+@media (max-width: 23rem), (max-height: 42rem) {
+    .tag { font-size: .78rem }
+    .wrap { width: 94% }
+    .intro { margin: .85rem 0 }
+    .intro p, #detail, .advice { font-size: .93rem; line-height: 1.4 }
+    .intro h1 { font-size: 1.55rem; margin-bottom: .3rem }
+    #stage { padding: .9rem }
+    #stage .row { font-size: .84rem }
+    #scene h2 { font-size: 1.35rem; margin: .25rem 0 .5rem }
+    .actor { font-size: .87rem }
+    progress { margin: .4rem 0 .7rem }
+    .advice { margin: .7rem 0 .8rem; padding: .65rem; gap: .5rem }
+    .summary, .history { padding: .9rem }
+}
+@media (max-height: 30rem) and (min-width: 40rem) {
+    .wrap { max-width: 65rem }
+    .intro { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem 1rem; margin: .5rem 0 }
+    .intro h1 { font-size: 1.22rem; margin: 0 }
+    .intro p { font-size: .82rem }
+    #stage { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem 1.5rem }
+    #stage .row, progress { grid-column: 1 / -1 }
+    progress { margin: 0 }
+    #scene { grid-row: 3 / 5 }
+    #quote, .advice, .actions { grid-column: 2; margin: 0 }
+    #quote:not([hidden]) + .advice { grid-column: 1; grid-row: 5 }
+    #quote:not([hidden]) ~ .actions { grid-row: 4 }
+    #exercise { grid-template-columns: 1fr }
+    .actions { align-content: start }
+    .actions button { padding: .4rem .65rem }
+}
+@media (max-width: 22rem) {
+    .tag { font-size: .75rem }
+    .summary, .history { font-size: .9rem }
+}
+@media (forced-colors: active) {
+    button, select, #next, #reset { border: 1px solid ButtonText }
+    progress { appearance: auto }
 }
