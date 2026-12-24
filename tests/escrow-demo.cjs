@@ -14,7 +14,11 @@ function walkthrough() {
             rows: [],
             prepend(item) { this.rows.unshift(item.textContent); },
             replaceChildren() { this.rows = []; },
-            focus() {},
+            dataset: {},
+            getBoundingClientRect() { return { top: 80, bottom: 80 }; },
+            showModal() { this.open = true; },
+            close() { this.open = false; },
+            focus() { el.focused = id; },
         };
     }
     const document = {
@@ -22,25 +26,25 @@ function walkthrough() {
         createElement(tag) { assert.equal(tag, 'li'); return {}; },
     };
     // The exercise must work with no network, cookies, account or browser storage.
-    vm.runInNewContext(source('static/js/escrow-demo.js'), { document });
+    vm.runInNewContext(source('static/js/escrow-demo.js'), { document, window: { innerHeight: 768 } });
     return el;
 }
 
 test('community escrow preview keeps all three fee examples pending through release', () => {
     for (const [bps, fee, deposit] of [[25, 2.5, '1,002.5'], [50, 5, '1,005'], [100, 10, '1,010']]) {
         const page = walkthrough();
-        assert.equal(page.role.textContent, 'Reviewer A');
+        assert.equal(page.role.textContent, 'Your role · Reviewer A');
         page.next.click();
         page.rate.value = String(bps);
         page.rate.change();
         page.next.click();
-        assert.equal(page.role.textContent, 'Reviewer B');
+        assert.equal(page.role.textContent, 'Your role · Reviewer B');
         assert.equal(page.deposit.textContent, deposit + ' HNS');
         page.rate.value = '100';
         page.rate.change();
         assert.equal(page.fee.textContent, fee + ' HNS');
         for (const role of ['Reviewer B', 'Buyer', 'Provider', 'Seller', 'Provider', 'Buyer', 'Seller', 'Provider', 'Buyer']) {
-            assert.equal(page.role.textContent, role);
+            assert.equal(page.role.textContent, 'Your role · ' + role);
             assert.equal(page.earnings.textContent, 'Simulated earnings · 0 HNS');
             page.next.click();
         }
@@ -60,7 +64,7 @@ test('dispute requires acknowledgment and independent review before resuming the
     page.pause.click();
     assert.equal(page.title.textContent, 'Hold requested');
     page.next.click();
-    assert.equal(page.role.textContent, 'Independent reviewer');
+    assert.equal(page.role.textContent, 'Your role · Independent reviewer');
     assert.equal(page.title.textContent, 'Hold acknowledged');
     assert.equal(page.progress.value, 8);
     page.next.click();
@@ -68,6 +72,44 @@ test('dispute requires acknowledgment and independent review before resuming the
     assert.equal(page.progress.value, 8);
     page.pause.click();
     page.reset.click();
-    assert.equal(page.role.textContent, 'Reviewer A');
+    assert.equal(page.restart.open, true);
+    page.keep.click();
+    assert.equal(page.progress.value, 8);
+    assert.equal(page.title.textContent, 'Hold requested');
+    page.reset.click();
+    page.confirmreset.click();
+    assert.equal(page.restart.open, false);
+    assert.equal(page.role.textContent, 'Your role · Reviewer A');
     assert.equal(page.earnings.textContent, 'Simulated earnings · 0 HNS');
+});
+
+test('missing payment can end on hold without a release or fee', () => {
+    const page = walkthrough();
+    for (let i = 0; i < 8; i++) page.next.click();
+    assert.match(page.pause.textContent, /BTC missing/);
+    page.pause.click();
+    page.next.click();
+    assert.equal(page.pause.textContent, 'Keep on hold');
+    page.pause.click();
+    assert.equal(page.title.textContent, 'Case stays on hold');
+    assert.equal(page.progress.value, 8);
+    assert.equal(page.earnings.textContent, 'Simulated earnings · 0 HNS');
+    assert.equal(page.pause.hidden, true);
+    assert.ok(!page.record.rows.includes('Release reported'));
+    assert.equal(page.next.textContent, 'Try again');
+    page.next.click();
+    assert.equal(page.progress.value, 0);
+});
+
+test('fee preview and focus follow each role, and rates lock after the quote', () => {
+    const page = walkthrough();
+    page.next.click();
+    assert.equal(page.focused, 'scene');
+    page.rate.value = '25';
+    page.rate.change();
+    assert.equal(page.calculation.textContent, '1,000 HNS + 2.5 HNS = 1,002.5 HNS');
+    page.next.click();
+    assert.match(page.detail.textContent, /1,002.5 HNS/);
+    assert.equal(page.quote.hidden, true);
+    assert.equal(page.counter.textContent, 'Step 3 of 11');
 });
