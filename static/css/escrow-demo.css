@@ -1,0 +1,41 @@
+* { box-sizing: border-box }
+:root { color-scheme: dark; --mint: #95e8ba; --line: #355850 }
+body { margin: 0; background: #081d19; color: #f5faf8; font: 1rem/1.55 system-ui, sans-serif }
+main { width: min(64rem, 92%); margin: auto; padding-bottom: 3rem }
+nav, .row, .actions { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap }
+nav { padding: 1rem 0; border-bottom: 1px solid var(--line) }
+a, .row strong { color: var(--mint) }
+header { margin: clamp(1.3rem, 4vw, 3rem) 0 1.5rem }
+h1, h2, p { margin: .55rem 0 }
+h1, h2 { line-height: 1.16; letter-spacing: -.03em }
+h1 { font-size: clamp(2rem, 6vw, 3.3rem) }
+h2 { font-size: clamp(1.4rem, 4vw, 2rem) }
+p, .row span, aside, footer { color: #c2d6d1 }
+header p { max-width: 45rem }
+.tag { display: inline-block; font-weight: 700; color: #ffe5a1; background: #3d321c; padding: .35rem .85rem; border-radius: 2rem; font-size: .9rem }
+.terms, article { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem }
+.terms div, .stage, aside { padding: clamp(.9rem, 2.4vw, 1.55rem); background: #10312b; border: 1px solid var(--line); border-radius: 1rem }
+.terms div { color: #bed3cb; font-size: .9rem }
+.terms strong { display: block; color: white; font-size: clamp(1rem, 2.2vw, 1.35rem); font-variant-numeric: tabular-nums }
+article { grid-template-columns: 1.8fr 1fr; margin-top: 1rem; align-items: start }
+aside { background: #0c2621 }
+aside h2 { font-size: 1.2rem; color: white }
+ol { padding-left: 1.3rem; font-size: .93rem }
+ol li { padding: .3rem 0 }
+li::marker { color: var(--mint) }
+progress { width: 100%; accent-color: var(--mint); height: .65rem; margin: .8rem 0 1rem }
+button, select { min-height: 44px; font: inherit; font-weight: 650; background: transparent; border: 1px solid #699085; color: white; border-radius: .7rem; padding: .6rem 1rem; cursor: pointer }
+button:hover { border-color: white }
+:focus-visible { outline: 3px solid #ffe5a1; outline-offset: 3px }
+#next { background: var(--mint); color: #06291d }
+#next:hover { background: #b9ffda }
+#pause { color: #ffcf9c; border-color: #ba9065 }
+.actions { margin-top: 1.6rem; justify-content: start }
+select { display: block; background: #081d19; width: 100%; margin-top: .35rem }
+footer { margin-top: 1.5rem; font-size: .93rem; max-width: 52rem }
+@media (max-width: 48rem) {
+    .terms { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    article { grid-template-columns: 1fr }
+    .actions button { width: 100% }
+    nav { font-size: .9rem }
+}

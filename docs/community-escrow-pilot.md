@@ -2,6 +2,10 @@
 
 This branch contains a **local simulation** for reviewing the proposal with HNS community members. Use fictional names and evidence. Never enter a wallet address, private key, personal information or actual payment instruction. All demo roles share one browser session. Anyone with local access to the demo can change roles.
 
+## Public practice page
+
+Open [the browser exercise](https://liquidity.spot/p2p/escrow-demo) or choose **Try the escrow demo** on the marketplace. This is a fixed, fictional exercise. Anyone can try the three sample rates, finish a trade or try a dispute. All changes disappear on reload. The page has no forms, wallet connection or access to the trading API. The only way to exercise the actual three-party backend is with isolated test accounts below. Live listings remain direct P2P.
+
 ## Try it locally
 
 From this checkout, using Python 3.11 and the locked dependencies, run
@@ -12,7 +16,7 @@ python3.11 -m venv .venv
 .venv/bin/python scripts/demo_community_escrow.py
 ```
 
-Open [the demo](http://127.0.0.1:5087/demo) in one tab. Use **Switch role** after each step. Restart the script to reset the in-memory database. Stop it with Ctrl+C. No account, API key or real wallet is needed. The script binds to IPv4 loopback only. It adds a role switcher and a small offline stylesheet. The production app has no demo route.
+Open [the demo](http://127.0.0.1:5087/demo) in one tab. Use **Switch role** after each step. Restart the script to reset the in-memory database. Stop it with Ctrl+C. No account, API key or real wallet is needed. The script binds to IPv4 loopback only. It adds a role switcher and a small offline stylesheet. The production app excludes this server and its /demo role switcher.
 
 ### Settle the example trade
 

@@ -12,6 +12,26 @@ class WalkthroughTests(unittest.TestCase):
         self.assertFalse(app.config.get('COMMUNITY_ESCROW_PILOT'))
         self.assertFalse(any(rule.rule == '/demo' for rule in app.url_map.iter_rules()))
 
+    def test_public_exercise_is_static_and_independent_of_account_and_database(self):
+        app = create_app('testing')
+        client = app.test_client()
+        path = '/p2p/escrow-demo'
+        with client.get(path) as res:
+            self.assertEqual(res.status_code, 200)
+            self.assertIn("connect-src 'none'", res.headers['Content-Security-Policy'])
+            self.assertIn("form-action 'none'", res.headers['Content-Security-Policy'])
+            self.assertNotIn('Set-Cookie', res.headers)
+            body = res.get_data(as_text=True)
+            self.assertNotIn('<form', body)
+            self.assertNotIn('https:', body)
+            self.assertIn('Practice only', body)
+        with client.session_transaction() as session:
+            session.update(user_id='fictional-user', tier='team')
+        with client.get(path + '?provider=untrusted') as res:
+            self.assertEqual(res.get_data(as_text=True), body)
+            self.assertNotIn('Set-Cookie', res.headers)
+        self.assertEqual(client.post(path).status_code, 405)
+
     def test_offline_walkthrough(self):
         app = create_demo()
         client = app.test_client()

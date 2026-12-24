@@ -1065,6 +1065,21 @@ def gems_guide():
     return render_template('gems.html')
 
 
+@main_bp.get('/p2p/escrow-demo')
+def escrow_demo():
+    """A fixed exercise. Never resolve a user, a provider, a trade or a wallet."""
+    from flask import send_from_directory
+    response = send_from_directory(current_app.template_folder, 'escrow_demo.html')
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'none'; "
+        "form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Robots-Tag'] = 'noindex'
+    return response
+
+
 @main_bp.route('/p2p')
 def p2p():
     view = request.args.get('view', 'available')
