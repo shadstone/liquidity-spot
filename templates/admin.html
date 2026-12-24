@@ -98,6 +98,8 @@
 
     <div class="bg-black/50 p-6 rounded-lg mb-8">
         <h2 class="text-xl font-bold mb-4 text-white">Flagged P2P Trades</h2>
+        {% import '_safety.html' as safe with context %}
+        <a class="text-gfa-light underline" href="{{ url_for('safety.queue') }}">Reports, suspensions and community approvals →</a>
         {% if flagged_p2p_trades %}
             <div class="space-y-6">
                 {% for trade in flagged_p2p_trades %}
@@ -124,49 +126,33 @@
                     {% if trade.maker_bond_error %}
                     <p class="text-red-300 text-sm mb-3"><strong class="text-white">Bond Error:</strong> {{ trade.maker_bond_error }}</p>
                     {% endif %}
-                    <form method="POST" action="{{ url_for('admin.resolve_p2p_trade', trade_id=trade.id) }}" class="space-y-3">
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-                            <div>
-                                <label class="block text-gfa-grey mb-1">Review Status</label>
-                                <select name="admin_review_status" class="w-full bg-black/50 border border-gfa-grey/30 rounded p-2 text-white">
-                                    {% for option in ['unreviewed', 'in_review', 'resolved'] %}
-                                    <option value="{{ option }}" {{ 'selected' if trade.admin_review_status == option else '' }}>{{ option }}</option>
-                                    {% endfor %}
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block text-gfa-grey mb-1">Resolution</label>
-                                <select name="admin_resolution" class="w-full bg-black/50 border border-gfa-grey/30 rounded p-2 text-white">
-                                    {% for option in ['', 'completed', 'canceled', 'disputed', 'no_show', 'refunded'] %}
-                                    <option value="{{ option }}" {{ 'selected' if trade.admin_resolution == option else '' }}>{{ option or 'None' }}</option>
-                                    {% endfor %}
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block text-gfa-grey mb-1">Trade Status</label>
-                                <select name="status" class="w-full bg-black/50 border border-gfa-grey/30 rounded p-2 text-white">
-                                    {% for option in ['matched', 'completed', 'canceled', 'disputed', 'no_show'] %}
-                                    <option value="{{ option }}" {{ 'selected' if trade.status == option else '' }}>{{ option }}</option>
-                                    {% endfor %}
-                                </select>
-                            </div>
-                        </div>
-                        <div>
-                            <label class="block text-gfa-grey mb-1">Maker Bond Action</label>
-                            <select name="bond_action" class="w-full bg-black/50 border border-gfa-grey/30 rounded p-2 text-white">
-                                <option value="none">None</option>
-                                <option value="refund_full">Refund Full Bond</option>
-                                <option value="slash_full">Slash Full Bond</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block text-gfa-grey mb-1">Admin Notes</label>
-                            <textarea name="admin_notes" rows="3" class="w-full bg-black/50 border border-gfa-grey/30 rounded p-2 text-white">{{ trade.admin_notes or '' }}</textarea>
-                        </div>
-                        <button type="submit" class="bg-gfa-light text-gfa-dark font-bold px-4 py-2 rounded hover:bg-white transition">
-                            Save P2P Review
-                        </button>
-                    </form>
+                    <section class="safety-panel">
+                        {% for entry in history('trade', trade.id) %}
+                        <p>{{ entry.created_at }} UTC · {{ entry.actor }} · {{ entry.action }} · {{ entry.detail }}</p>
+                        {% endfor %}
+                        {% if trade.maker_bond_status in ('reconcile', 'refunding') %}
+                        <p>Reconcile the wallet ledger independently. Do not retry this refund.</p>
+                        {% else %}
+                        {% if trade.flow and trade.flow.provider_id %}<p>Provider case · {{ trade.flow.stage }} · {{ 'hold acknowledged' if trade.flow.hold_confirmed_at else 'hold unconfirmed' }}. Document the disposition before closing. No fee or transfer is initiated here.</p>{% endif %}
+                        <form method="POST" action="{{ url_for('admin.resolve_p2p_trade', trade_id=trade.id) }}">
+                            {{ safe.token() }}<input type="hidden" name="version" value="{{ trade.flow.version if trade.flow else 0 }}">
+                            <label>Decision<select name="decision" required>
+                                <option value="">Choose after review</option>
+                                {% if trade.status == 'disputed' %}<option value="resume">Resume at the paused step</option>{% endif %}
+                                {% for value in ['canceled','no_show'] if trade.status in ['disputed',value] %}<option value="{{ value }}">Close as {{ value|replace('_',' ') }}</option>{% endfor %}
+                            </select></label>
+                            {% if trade.maker_bond_status == 'locked' %}
+                            <label>Bond decision<select name="bond_action">
+                                <option value="none">Keep locked on resume</option>
+                                <option value="refund_full">Refund on closure</option>
+                                <option value="slash_full">Forfeit on closure</option>
+                            </select></label>
+                            {% endif %}
+                            <label>Private decision and evidence reference<textarea name="reason" minlength="3" maxlength="1000" required></textarea></label>
+                            <button>Record review</button>
+                        </form>
+                        {% endif %}
+                    </section>
                 </div>
                 {% endfor %}
             </div>

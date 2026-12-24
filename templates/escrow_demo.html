@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Community escrow demo | Liquidity.spot</title>
+    <link rel="stylesheet" href="/static/css/escrow-demo.css">
+    <script defer src="/static/js/escrow-demo.js"></script>
+</head>
+<body>
+<main>
+    <nav><a href="/p2p">← Back to live marketplace</a><button type="button" id="reset">Start over</button></nav>
+    <header>
+        <span class="tag">Practice only · Never send money</span>
+        <h1>Try community escrow</h1>
+        <p>Play each role in a fictional trade. Nothing here changes your account or a live listing. Reloading clears the exercise.</p>
+    </header>
+    <noscript>Enable JavaScript to try the walkthrough. Real escrow is disabled.</noscript>
+    <div id="exercise" hidden>
+        <section class="terms" aria-label="Example terms">
+            <div>Buyer receives<strong>1,000 HNS</strong></div>
+            <div>Buyer pays seller<strong>0.001 BTC</strong></div>
+            <div>Seller deposits<strong id="deposit">1,005 HNS</strong></div>
+            <div>Provider fee<strong id="fee">5 HNS</strong></div>
+        </section>
+        <article>
+            <div class="stage">
+                <div class="row"><strong id="role"></strong><span id="counter"></span></div>
+                <progress id="progress" aria-label="Steps completed" value="0" max="11"></progress>
+                <div aria-live="polite" aria-atomic="true">
+                    <h2 id="title"></h2>
+                    <p id="detail"></p>
+                </div>
+                <label id="quote" hidden>Example fee paid by the HNS seller
+                    <select id="rate">
+                        <option value="25">0.25% · 2.5 HNS</option>
+                        <option value="50" selected>0.5% · 5 HNS</option>
+                        <option value="100">1% · 10 HNS</option>
+                    </select>
+                </label>
+                <div class="actions">
+                    <button id="next" type="button"></button>
+                    <button id="pause" type="button">Try a dispute</button>
+                </div>
+            </div>
+            <aside>
+                <h2>Practice record</h2>
+                <p id="earnings"></p>
+                <ol id="record"></ol>
+                <p id="empty">Start by reviewing the fictional provider.</p>
+            </aside>
+        </article>
+    </div>
+    <footer>Real escrow is disabled on Liquidity.spot. Live trades are direct P2P. A badge, screenshot or chat message cannot confirm payment. Never follow escrow instructions sent in chat.</footer>
+</main>
+</body>
+</html>

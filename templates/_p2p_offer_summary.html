@@ -9,7 +9,7 @@
         <dd class="mt-1 text-sm text-gfa-light">{{ 'Handshake mainnet' if receiving_hns else offer.payment_asset.network_label }}</dd>
     </div>
     <div class="min-w-0 rounded-lg bg-black/30 p-4">
-        <dt class="text-sm text-gfa-grey">You pay</dt>
+        <dt class="text-sm text-gfa-grey">You pay{% if not receiving_hns and offer.escrow_policy %} before escrow fee{% endif %}</dt>
         <dd class="mt-1 trade-amount text-2xl font-bold text-white">{{ format_decimal(offer.quote_total) ~ ' ' ~ offer.quote_asset if receiving_hns else format_decimal(offer.settlement_amount_hns) ~ ' HNS' }}</dd>
         <dd class="mt-1 text-sm text-gfa-light">{{ offer.payment_asset.network_label if receiving_hns else 'Handshake mainnet' }}</dd>
     </div>

@@ -125,7 +125,7 @@
                     <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gfa-light font-bold text-gfa-dark">5</span>
                     <div>
                         <h3 class="text-lg font-bold text-white">Record each verified milestone</h3>
-                        <p class="mt-2 text-sm leading-relaxed text-gfa-grey">The room guides both parties through First transfer, Verify, and Other side. Add public TXIDs or confirmations to chat. Click the next-step button only after the described event really happened.</p>
+                        <p class="mt-2 text-sm leading-relaxed text-gfa-grey">The room guides both parties through First transfer, Verify, and Other side. Use the transfer form for transaction IDs. Chat cannot confirm a payment. Click the next-step button only after the described event really happened.</p>
                     </div>
                 </div>
             </li>
@@ -160,11 +160,11 @@
         <h2 id="room-title" class="mt-1 text-2xl font-bold text-white">How to read the five milestones</h2>
         <div class="mt-6 grid gap-3 sm:grid-cols-5">
             {% for number, title, detail in [
-                ('1', 'Agree', 'Confirm the full plan in chat.'),
-                ('2', 'First transfer', 'One party sends as agreed.'),
+                ('1', 'Agree', 'Propose a sending order. The other trader must agree.'),
+                ('2', 'First transfer', 'The first sender records their transaction ID.'),
                 ('3', 'Verify', 'The receiver checks it independently.'),
                 ('4', 'Other side', 'The remaining asset is sent.'),
-                ('5', 'Complete', 'Both parties verify settlement.')
+                ('5', 'Complete', 'The final recipient checks their wallet and confirms receipt.')
             ] %}
             <article class="rounded-xl border border-gfa-grey/15 bg-black/25 p-4">
                 <span class="flex h-7 w-7 items-center justify-center rounded-full border border-gfa-light/40 text-xs font-bold text-gfa-light">{{ number }}</span>
@@ -174,6 +174,12 @@
             {% endfor %}
         </div>
         <p class="mt-5 rounded-lg border border-blue-400/25 bg-blue-950/20 p-4 text-sm leading-relaxed text-blue-100"><strong class="text-white">Milestones are a shared record, not blockchain verification.</strong> A button records what a participant says happened. Always confirm transactions yourself in the correct wallet or block explorer.</p>
+    </section>
+
+    <section class="safety-panel">
+        <h2>Something looks wrong?</h2>
+        <p>Use the private report on a listing or inquiry. Inside a trade, choose “Pause trade and report a problem” to stop the next step. Reports go to independent reviewers. No one here can freeze an external wallet or reverse a transfer.</p>
+        <p>Manual identity checks and trade counts do not guarantee payment. Never take instructions from someone claiming to be escrow in chat.</p>
     </section>
 
     <section id="safety" class="scroll-mt-28 rounded-2xl border border-red-400/25 bg-red-950/15 p-6 md:p-8" aria-labelledby="safety-title">

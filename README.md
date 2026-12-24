@@ -4,6 +4,8 @@ Liquidity Spot is an open-source P2P coordination app for HNS/BTC-style liquidit
 
 The current product direction is human P2P first: users can browse offers, create offers, accept offers, and coordinate non-custodial trades without the platform taking custody of funds. Experimental trustless/atomic-swap screens remain in the codebase for learning and testing, but the primary flow is guided P2P coordination.
 
+See the [community escrow pilot and local walkthrough](docs/community-escrow-pilot.md) to try manually reviewed providers, simulated fees and trade holds with fictional accounts. Real-money escrow is disabled.
+
 ## Status
 
 This project is early and should be treated as experimental software.

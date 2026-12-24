@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import '_safety.html' as safe with context %}
+{% block content %}
+<div class="safety-panel mx-auto max-w-3xl">
+<a href="{{ url_for('main.p2p') }}">← Marketplace</a>
+<h1>My provider cases</h1>
+<p>Simulation only · Assigned cases and fees</p>
+{% if earned %}<p>Total earned across confirmed simulations · {{ format_decimal(earned) }} HNS</p>{% endif %}
+{% if nomination %}
+<section class="safety-panel">
+    <h2>Quote a fee for {{ nomination.asset }}</h2>
+    <p>Deposit cap {{ nomination.limit_hns }} HNS including fee. Seller adds your fee. You earn it when the buyer confirms receipt. Terms remain fixed once approved. This is a simulation.</p>
+    <form method="post" action="{{ url_for('.quote_fee') }}">
+        {{ safe.token() }}<input name="key" type="hidden" value="{{ nomination.key }}">
+        <label>Your fee in basis points · 50 means 0.5%<input name="bps" type="number" min="1" max="500" value="{{ nomination.fee_bps }}" required></label>
+        <button>{{ 'Update quote' if nomination.quoted_at else 'Submit quote for approval' }}</button>
+    </form>
+</section>
+{% endif %}
+{% for case in cases %}
+<a href="{{ url_for('.provider_case', trade_id=case.trade_id) }}">#{{ case.trade_id }} · {{ case.trade.status }} · {{ case.stage }} · {{ case.quote.fee }} HNS {{ case.fee_status }}</a>
+{% else %}<p>No assignments.</p>{% endfor %}
+</div>
+{% endblock %}

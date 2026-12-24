@@ -53,9 +53,8 @@ def lock_trade_message_writes(trade):
 def lock_trade_bond_writes(trade):
     """Before mutations, acquire trade then offer locks ahead of event locks.
 
-    Refund handlers update both rows after the external wallet call. Preloading
-    and locking them avoids adding a lazy load or new row-lock wait after credit.
-    This does not make the external wallet call atomic with the database commit.
+    Lock both business rows before journaling and reserving a credit attempt.
+    The wallet call is external and cannot be atomic with a database commit.
     """
     lock_trade_message_writes(trade)
     offer = trade.offer

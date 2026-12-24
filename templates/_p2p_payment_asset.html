@@ -9,7 +9,7 @@
         <div><dt class="inline text-gfa-grey">Asset type:</dt> <dd class="inline text-white">Native {{ payment_asset.symbol }}</dd></div>
         {% endif %}
     </dl>
-    <p class="mt-3 text-sm text-gfa-grey">Manual P2P only. No escrow, atomic swap, or automatic bridging. Sender pays network fees separately{% if payment_asset.gas_asset %} in {{ payment_asset.gas_asset }}{% endif %}; do not subtract them from the agreed transfer amount.</p>
+    <p class="mt-3 text-sm text-gfa-grey">{% if escrow or (offer and offer.escrow_policy) %}Test network labels only. Do not transfer funds.{% else %}Manual P2P only. No escrow, atomic swap, or automatic bridging.{% endif %} Sender pays network fees separately{% if payment_asset.gas_asset %} in {{ payment_asset.gas_asset }}{% endif %}; do not subtract them from the agreed transfer amount.</p>
     {% if payment_asset.chain_id %}
     <p class="mt-3 rounded-lg bg-yellow-950/30 p-3 text-sm text-yellow-100"><strong>Check the network in your wallet before sending.</strong> The same 0x address can exist on Ethereum, Base, and Optimism. A matching address alone does not confirm the right network. Confirm the token contract too.</p>
     {% endif %}

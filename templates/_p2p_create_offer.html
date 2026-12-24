@@ -5,6 +5,7 @@
             </div>
             {% endif %}
             <form method="POST" action="{{ url_for('main.create_p2p_offer') }}" class="space-y-4" id="p2p-offer-form">
+                <input type="hidden" name="safety_token" value="{{ safety_token() }}">
                 {% if form_error %}<p id="offer-form-error" tabindex="-1" role="alert" class="rounded-lg border border-red-300/40 p-3 text-red-100">Your offer was not published. Correct the error above; your details are kept below.</p>{% endif %}
                 <fieldset class="space-y-4"><legend class="mb-3 text-lg font-bold">Trade details</legend>
                 <div>
@@ -62,6 +63,28 @@
                 <summary class="cursor-pointer py-2 text-lg font-bold">Optional settings</summary>
                 <p class="my-3 text-sm text-gfa-grey">No Gems bond by default. Private questions are allowed unless you turn them off.</p>
                 <div class="space-y-4">
+                {% if escrow_pilot() %}
+                <section class="safety-panel">
+                    <h3>Settlement · simulation only</h3>
+                    <label>Offer terms
+                        <select name="escrow_mode">
+                            {% for k,label in [('direct','Direct trade'),('optional','Let the taker choose direct or community escrow'),('required','Require community escrow')] %}
+                            <option value="{{ k }}" {{ 'selected' if v.get('escrow_mode')==k }}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    <label>Approved provider for this payment network
+                        <select name="provider">
+                            <option value="">None · direct only</option>
+                            {% for r in providers if r.user_id != session.get('user_id') %}
+                            <option value="{{ r.key }}" {{ 'selected' if v.get('provider')==r.key }}>{{ r.user.username }} · {{ r.asset }} · {{ r.fee_bps / 100 }}% · cap {{ r.limit_hns }} HNS</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    <p>Seller deposits HNS plus the fee. Leave Gems blank for escrow. Check the exact fee before publishing.</p>
+                    <a href="{{ url_for('safety.directory') }}">Review community providers</a>
+                </section>
+                {% endif %}
                 <div>
                     <label for="p2p-payment-method" class="block text-gfa-grey mb-1">Payment method</label>
                     <input type="text" name="payment_method" id="p2p-payment-method" class="w-full bg-black/50 border border-gfa-grey/30 rounded p-2 text-white" value="{{ v.get('payment_method', 'Manual Wallet Transfer') }}">

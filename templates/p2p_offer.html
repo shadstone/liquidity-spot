@@ -11,6 +11,7 @@
 {% endblock %}
 
 {% block content %}
+{% import '_safety.html' as safe with context %}
 <div class="mx-auto max-w-4xl space-y-6">
     <nav class="text-sm text-gfa-grey" aria-label="Breadcrumb">
         <a href="{{ url_for('main.p2p') }}" class="hover:text-gfa-light">P2P offers</a>
@@ -28,7 +29,7 @@
                 <p class="mt-2 text-lg text-gfa-grey">Posted by {{ offer.creator.username }}, the {{ offer_context.creator_role }}.</p>
             </div>
             <span class="w-fit rounded-full px-3 py-1 text-sm font-bold {{ 'bg-gfa-light/20 text-gfa-light' if offer.is_available else 'bg-gfa-grey/10 text-gfa-grey' }}">
-                {{ offer.availability_label }}
+                {{ 'Provider unavailable' if offer.is_available and offer.escrow_policy and not escrow_available else offer.availability_label }}
             </span>
         </div>
 
@@ -40,7 +41,9 @@
         {% endif %}
 
         <div class="mt-6">
-            <p class="mb-3 text-sm font-bold text-yellow-200">Manual P2P · no escrow</p>
+            {% if offer.escrow_policy %}{{ safe.quote(offer.escrow_policy, offer.settlement_amount_hns) }}
+            {% else %}<p class="mb-3 text-sm font-bold text-yellow-200">Manual P2P · no escrow</p>{% endif %}
+            {% if offer.is_available %}{{ safe.badge(maker_checks.get(offer.creator_id), offer.creator.tier == 'guest') }}{% endif %}
             {% include '_p2p_offer_summary.html' %}
             <div class="mt-4">{% include '_p2p_offer_freshness.html' %}</div>
         </div>
@@ -82,6 +85,9 @@
             {% include '_p2p_payment_asset.html' %}
         </div>
 
+        {% if offer.is_available and not is_creator %}{{ safe.report('offer', offer.id) }}{% endif %}
+        {% if is_creator and offer.status == 'suspended' %}<form method="post" action="{{ url_for('main.cancel_p2p_offer', offer_id=offer.id) }}">{{ safe.token() }}<button>Cancel suspended listing</button></form>
+        <p>To appeal a suspension, include your reason in a private report.</p>{{ safe.report('offer', offer.id) }}{% endif %}
         {% if offer.notes %}
         <div class="mt-6">
             <h2 class="text-sm font-bold uppercase tracking-wide text-gfa-grey">Offer note</h2>
@@ -102,21 +108,34 @@
                     <button type="submit" class="rounded-lg bg-gfa-light px-4 py-3 font-bold text-gfa-dark hover:bg-white">Confirm availability</button>
                 </form>
                 <p class="mt-3 text-xs text-gfa-grey">Expiry does not refund a Gems bond. Cancel an unmatched offer when you no longer want to trade.</p>
-                <form method="POST" action="{{ url_for('main.cancel_p2p_offer', offer_id=offer.id) }}" class="mt-3"><button type="submit" class="rounded border border-red-400/40 px-4 py-3 font-bold text-red-200">Cancel this unmatched offer</button></form>
+                <form method="POST" action="{{ url_for('main.cancel_p2p_offer', offer_id=offer.id) }}" class="mt-3">{{ safe.token() }}<button type="submit" class="rounded border border-red-400/40 px-4 py-3 font-bold text-red-200">Cancel this unmatched offer</button></form>
             </details>
             {% endif %}
             {% include '_listing_inquiries.html' %}
-            {% if offer.is_available and is_creator %}
+            {% if offer.is_available and offer.escrow_policy and not escrow_available %}
+                <p>Provider approval unavailable. This listing cannot be accepted. The maker can cancel and post new terms.</p>
+            {% elif offer.is_available and is_creator %}
                 <div class="rounded-lg border border-gfa-light/30 bg-gfa-light/10 p-4">
                     <p class="font-bold text-white">Your offer is live, but it has not been matched yet.</p>
                     <p class="mt-1 text-sm text-gfa-grey"><a href="#offer-sharing" class="font-bold text-gfa-light underline underline-offset-4">Copy the complete offer message below</a> and share it with an {{ offer_context.counterparty_role }}. They can review it and accept without a GFAVIP account.</p>
                 </div>
             {% elif offer.is_available %}
                 <form method="POST" action="{{ url_for('main.accept_p2p_offer', offer_id=offer.id) }}" onsubmit="return window.confirm('Accept offer #{{ offer.id }} and open a shared trade room? Do not send funds until both sides confirm the next step there.')">
+                    {{ safe.token() }}
+                    {% if offer.escrow_policy %}
+                    <fieldset class="safety-panel mb-4">
+                        <legend>Choose settlement</legend>
+                        <input type="hidden" name="provider" value="{{ offer.escrow_policy.key }}">
+                        <label><input type="radio" name="settlement" value="escrow" required> Simulate escrow with {{ offer.escrow_policy.name }} · seller deposits {{ offer.escrow_policy.deposit }} HNS including {{ offer.escrow_policy.fee }} HNS fee</label>
+                        {% if offer.escrow_policy.mode == 'optional' %}
+                        <label><input type="radio" name="settlement" value="direct" required> Direct trade · no provider or fee. I accept the counterparty risk.</label>
+                        {% endif %}
+                    </fieldset>
+                    {% endif %}
                     {% if offer.quote_network != 'bitcoin' %}
                     <label class="mb-4 flex items-start gap-3 rounded-lg border border-yellow-500/30 bg-yellow-950/20 p-4 text-sm text-yellow-100">
                         <input type="checkbox" name="confirm_network" value="yes" required class="mt-1 h-4 w-4 shrink-0">
-                        <span>I can send or receive <strong>{{ offer.quote_asset }} on {{ offer.payment_asset.network_label }}</strong>{% if offer.payment_asset.contract %} using the exact token contract shown above{% endif %}. I understand this is a manual P2P trade without escrow or automatic bridging.</span>
+                        <span>I can send or receive <strong>{{ offer.quote_asset }} on {{ offer.payment_asset.network_label }}</strong>{% if offer.payment_asset.contract %} using the exact token contract shown above{% endif %}. {% if offer.escrow_policy %}This is a simulation. No funds will move.{% else %}I understand this is a manual P2P trade without escrow or automatic bridging.{% endif %}</span>
                     </label>
                     {% endif %}
                     <button type="submit" class="w-full rounded-lg bg-gfa-light px-5 py-3 text-lg font-bold text-gfa-dark hover:bg-white">

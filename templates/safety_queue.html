@@ -1,0 +1,86 @@
+{% extends 'base.html' %}
+{% import '_safety.html' as safe with context %}
+{% macro reason() %}
+<label>Private reason and evidence reference<textarea name="reason" minlength="3" maxlength="1000" required></textarea></label>
+{% endmacro %}
+{% macro moderate(id, action) %}
+<form method="post" action="{{ url_for('.moderate', offer_id=id) }}">
+    {{ safe.token() }}{{ reason() }}
+    <button name="action" value="{{ action }}">{{ action|capitalize }} offer #{{ id }}</button>
+</form>
+{% endmacro %}
+{% block content %}
+<div class="mx-auto max-w-4xl space-y-5">
+    <header class="safety-panel">
+        <a href="{{ url_for('admin.credit') }}">Review disputed trades and bonds →</a>
+        <h1>Community safety</h1>
+        <p>Independent review only. Keep private evidence out of public profiles and trader chat. Closing a report does not clear a trade hold.</p>
+    </header>
+    <h2 class="text-xl font-bold">Open reports</h2>
+    {% for r in reports %}
+    <section class="safety-panel">
+        <h3>Report #{{ r.id }} · {{ r.kind }} #{{ r.target_id }}</h3>
+        <p>{{ r.created_at }} UTC · {{ r.reporter }}</p>
+        <p>{{ r.reason }}</p>
+        {% if r.kind == 'offer' %}
+        <a href="{{ url_for('main.p2p_offer_details',offer_id=r.target_id) }}">Inspect offer</a>
+        <details><summary>Suspend if still open</summary>{{ moderate(r.target_id, 'suspend') }}</details>
+        {% endif %}
+        <form method="post" action="{{ url_for('.resolve_report',report_id=r.id) }}">
+            {{ safe.token() }}{{ reason() }}<button>Close report</button>
+        </form>
+    </section>
+    {% else %}<p>No open reports assigned for independent review.</p>{% endfor %}
+    {% for o in bonds %}
+    <section class="safety-panel">
+        <h3>Check offer #{{ o.id }} · {{ o.status }}</h3>
+        <p>{{ o.gems_stake }} Gems · {{ o.created_at }} UTC · confirm the wallet ledger before any retry. An operation may still be in progress.</p>
+    </section>
+    {% endfor %}
+    {% for o in offers %}
+    <section class="safety-panel">
+        <h3>Suspended offer #{{ o.id }}</h3>
+        {% for entry in history('offer',o.id) %}<p>{{ entry.created_at }} UTC · {{ entry.actor }} · {{ entry.action }} · {{ entry.detail }}</p>{% endfor %}
+        {{ moderate(o.id, 'restore') }}
+    </section>
+    {% endfor %}
+    <section class="safety-panel">
+        <h2>Nominate a registered account</h2>
+        <p>Verify identity and account control through a known independent channel. For provider reviews, check the route, custody arrangements, dispute process and fee agreement. Record a reference to evidence held securely. Another team member must approve within the 90-day review period.</p>
+        <form method="post" action="{{ url_for('.nominate') }}">
+            {{ safe.token() }}
+            <label>Permanent account ID<input name="account" required></label>
+            <label>Scope<select name="scope">
+                <option value="identity">Trader identity</option>
+                {% if escrow_pilot() %}<option value="escrow">Community provider · simulation</option>{% endif %}
+            </select></label>
+            {% if escrow_pilot() %}
+            <div class="grid gap-3 sm:grid-cols-3">
+                <label>Provider route<select name="asset">{% for id,asset in assets.items() %}<option value="{{ id }}">{{ asset.label }}</option>{% endfor %}</select></label>
+                <label>Suggested fee in basis points<input name="bps" min="1" max="500" type="number" placeholder="50 = 0.5%"></label>
+                <label>Deposit limit in HNS<input name="limit" type="number" min="1" max="100000"></label>
+            </div>
+            {% endif %}
+            {{ reason() }}<button>Submit for second review</button>
+        </form>
+    </section>
+    {% for r in reviews %}
+    <article class="safety-panel">
+        <h3>{{ r.user.username }} · {{ r.scope }} · {{ 'expired' if r.status=='approved' and not r.active else r.status }}</h3>
+        <p>{{ r.user_id }} · version {{ r.key }} · expires {{ r.expires_at }} UTC</p>
+        {% if r.scope == 'escrow' %}<p>{{ r.asset }} · {{ r.fee_bps / 100 }}% {{ 'quoted' if r.quoted_at else 'suggested · waiting for provider quote' }} · limit {{ r.limit_hns }} HNS</p>{% endif %}
+        {% for entry in history('review',r.id) %}<p>{{ entry.created_at }} UTC · {{ entry.actor }} · {{ entry.action }} · {{ entry.detail }}</p>{% endfor %}
+        {% if r.status != 'revoked' %}
+        <form method="post" action="{{ url_for('.decide',review_id=r.id) }}">
+            {{ safe.token() }}<input type="hidden" name="key" value="{{ r.key }}">{{ reason() }}
+            <div class="flex flex-wrap gap-3">
+            {% if r.status == 'pending' and r.proposer != session.user_id and (r.scope == 'identity' or r.quoted_at) %}<button name="action" value="approve">Approve</button>{% endif %}
+            {% if r.status != 'suspended' %}<button class="danger" name="action" value="suspend">Suspend</button>{% endif %}
+            <button class="danger" name="action" value="revoke">Revoke permanently</button>
+            </div>
+        </form>
+        {% endif %}
+    </article>
+    {% endfor %}
+</div>
+{% endblock %}

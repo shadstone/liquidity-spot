@@ -9,6 +9,7 @@ from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from services.trade_safety import listing_clause
 from models import db, User, Order, P2POffer
 from routes.auth import login_required
 from services.agent_workspace import WorkspaceError, authenticate_bearer
@@ -246,7 +247,7 @@ def api_listings():
             continue
         query = model.query.filter(model.id > after, model.status == 'open')
         if current_kind == 'p2p':
-            query = query.filter(P2POffer.available_clause())
+            query = query.filter(P2POffer.available_clause(), listing_clause())
         if side:
             query = query.filter_by(side=side)
         if asset:

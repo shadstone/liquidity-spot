@@ -1,0 +1,26 @@
+/* Small offline stylesheet for the synthetic walkthrough. No CDN in the demo. */
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: #081718; color: #eef9f6; font: 16px/1.5 system-ui, sans-serif; }
+main, #trade-notice-stack { width: min(100% - 2rem, 54rem); margin: 1.5rem auto; }
+main { padding-bottom: 4rem; overflow-wrap: anywhere; }
+.demo { display: flex; flex-wrap: wrap; gap: 1rem; padding: 1rem max(1rem, calc(50% - 27rem)); background: #19322e; align-items: center; }
+.demo strong { color: #f5d790; margin-right: auto; }
+.site-navigation, footer, #agent-help-banner, [data-p2p-enhanced] { display: none; }
+a, summary { color: #91ead1; cursor: pointer; margin-right: .75rem; }
+a:hover, summary:hover { color: white; }
+h1,h2,h3,p,dl,dd { margin: .45rem 0; }
+h1 { font-size: clamp(1.45rem, 4vw, 2.3rem); }
+h2 { font-size: 1.35rem; }
+p, dt, li { color: #c5d9d4; }
+main :is(section,form,header,article,details,fieldset) { margin: 1rem 0; border-radius: 1rem; }
+main :is(section,header,article,fieldset) { padding: 1.2rem; border: 1px solid #345852; }
+main form:not(.safety-panel form) { display: grid; gap: .8rem; }
+main :is(select,textarea,input:not([type=hidden],[type=checkbox],[type=radio])) { display: block; background: #0a141b; color: white; border: 1px solid #70858e; padding: .75rem; width: 100%; border-radius: .5rem; }
+button { background: #92e2c7; color: #0a2826; font: inherit; font-weight: 700; padding: .75rem 1rem; border-radius: .6rem; border: 0; cursor: pointer; }
+button:hover { background: #d3f8ec; }
+dd { color: #b1f1dc; font-weight: 650; }
+dl, #trade-notice-stack .container { display: grid; gap: .75rem; }
+dl { grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); }
+.text-yellow-200, .text-yellow-100 { color: #ffdc8f; }
+table { display: block; overflow-x: auto; }
+td, th { padding: .4rem; text-align: left; }

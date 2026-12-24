@@ -140,7 +140,7 @@
                                     <td class="p-2 whitespace-nowrap uppercase">{{ trade.status }}</td>
                                     <td class="p-2 whitespace-nowrap">{{ trade.updated_at.strftime('%Y-%m-%d %H:%M') }}</td>
                                     <td class="p-2 whitespace-nowrap">
-                                        {% if trade.status == 'completed' %}
+                                        {% if trade.status == 'completed' and trade.admin_review_status != 'in_review' and not (trade.terms_snapshot or {}).get('escrow') %}
                                             {% if my_feedback %}
                                                 <span class="text-gfa-light font-bold">{{ my_feedback.rating }}/5 left</span>
                                             {% else %}

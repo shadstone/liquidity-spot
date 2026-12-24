@@ -6,14 +6,6 @@
 {% set counterparty_user = trade.counterparty if current_user_id == trade.creator_id else trade.creator %}
 {% set room_locked = trade.status in ['completed', 'canceled', 'no_show'] %}
 {% set payment_asset = trade.payment_asset %}
-{% set progress_steps = [
-    ('matched', 'Agree'),
-    ('payment_sent', 'First transfer'),
-    ('payment_received', 'Verify'),
-    ('released', 'Other side'),
-    ('completed', 'Complete')
-] %}
-
 {% block content %}
 <div class="mx-auto max-w-6xl space-y-5 pb-8">
     <nav class="flex flex-wrap items-center gap-2 text-sm text-gfa-grey" aria-label="Breadcrumb">
@@ -24,6 +16,7 @@
         <span class="text-white">Room #{{ trade.id }}</span>
     </nav>
 
+    {% if escrow %}<strong class="block rounded-lg bg-yellow-950 p-4 text-yellow-100">Simulation only · Never send funds</strong>{% endif %}
     <header class="overflow-hidden rounded-2xl border border-gfa-light/25 bg-black/35 shadow-2xl shadow-black/10">
         <div class="border-b border-gfa-grey/10 px-5 py-5 md:px-7">
             <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -60,12 +53,12 @@
             <div class="p-5">
                 <p class="text-xs font-bold uppercase tracking-wider text-gfa-grey">You send</p>
                 {% if room_guide.you_send_asset == 'HNS' %}
-                    <p class="mt-1 text-lg font-bold text-white">{{ format_decimal(trade.amount_hns) }} HNS</p>
+                    <p class="mt-1 text-lg font-bold text-white">{{ escrow.deposit if escrow else format_decimal(trade.amount_hns) }} HNS</p>
                 {% else %}
                     <p class="mt-1 break-all text-lg font-bold text-white">{{ format_decimal(trade.quote_total) }} {{ trade.quote_asset }}</p>
                 {% endif %}
                 <p class="mt-1 text-sm font-bold text-gfa-light">{{ 'Handshake mainnet' if room_guide.you_send_asset == 'HNS' else payment_asset.network_label }}</p>
-                <p class="mt-1 text-sm text-gfa-grey">to {{ counterparty_user.username }}</p>
+                <p class="mt-1 text-sm text-gfa-grey">{% if escrow and room_guide.you_send_asset == 'HNS' %}to {{ escrow.name }} · simulated provider{% else %}to {{ counterparty_user.username }}{% endif %}</p>
             </div>
             <div class="p-5">
                 <p class="text-xs font-bold uppercase tracking-wider text-gfa-grey">You receive</p>
@@ -75,60 +68,27 @@
                     <p class="mt-1 break-all text-lg font-bold text-white">{{ format_decimal(trade.quote_total) }} {{ trade.quote_asset }}</p>
                 {% endif %}
                 <p class="mt-1 text-sm font-bold text-gfa-light">{{ 'Handshake mainnet' if room_guide.you_receive_asset == 'HNS' else payment_asset.network_label }}</p>
-                <p class="mt-1 text-sm text-gfa-grey">from {{ counterparty_user.username }}</p>
+                <p class="mt-1 text-sm text-gfa-grey">{% if escrow and room_guide.you_receive_asset == 'HNS' %}from {{ escrow.name }} · simulated provider{% else %}from {{ counterparty_user.username }}{% endif %}</p>
             </div>
         </div>
     </header>
 
     {% include '_p2p_payment_asset.html' %}
 
-    <section class="rounded-2xl border {{ 'border-red-400/35 bg-red-950/25' if trade.status in ['disputed', 'canceled', 'no_show'] else 'border-gfa-light/45 bg-gfa-light/10' }} p-5 md:p-7" aria-labelledby="next-step-title">
-        <div class="grid gap-5 lg:grid-cols-[1fr_300px] lg:items-center">
-            <div>
-                <p class="text-xs font-bold uppercase tracking-[0.16em] {{ 'text-red-200' if trade.status in ['disputed', 'canceled', 'no_show'] else 'text-gfa-light' }}">{{ room_guide.eyebrow }}</p>
-                <h2 id="next-step-title" class="mt-1 text-2xl font-bold text-white md:text-3xl">{{ room_guide.title }}</h2>
-                <p class="mt-2 max-w-3xl leading-relaxed text-gfa-grey">{{ room_guide.description }}</p>
-            </div>
-            {% if room_guide.action %}
-            <div>
-                <form method="POST" action="{{ url_for('main.p2p_trade_action', trade_id=trade.id) }}" onsubmit="return confirmTradeAction(this)" data-confirm="{{ room_guide.confirmation }}">
-                    <input type="hidden" name="action" value="{{ room_guide.action }}">
-                    <input type="hidden" name="note" value="Progressed from the guided trade-room step.">
-                    <button type="submit" class="w-full rounded-xl bg-gfa-light px-5 py-3.5 text-base font-bold text-gfa-dark shadow-lg shadow-black/15 transition hover:bg-white focus:outline-none focus:ring-2 focus:ring-white">
-                        {{ room_guide.action_label }}
-                    </button>
-                </form>
-                <p class="mt-2 text-center text-xs leading-relaxed text-gfa-grey">{{ room_guide.action_help }}</p>
-            </div>
-            {% elif trade.status == 'completed' %}
-            <a href="#feedback" class="rounded-xl bg-gfa-light px-5 py-3.5 text-center font-bold text-gfa-dark hover:bg-white">Leave feedback</a>
-            {% elif trade.status == 'disputed' %}
-            <a href="#trade-chat" class="rounded-xl border border-red-300/40 bg-red-950/30 px-5 py-3.5 text-center font-bold text-red-50 hover:bg-red-900/40">Add evidence to chat</a>
-            {% endif %}
-        </div>
-    </section>
-
+    {% import '_safety.html' as safe with context %}
+    {% if escrow %}{{ safe.quote(escrow, trade.amount_hns) }}{% endif %}
+    {{ safe.next_step(trade, step) }}
+    {% if escrow and trade.status in ('matched','disputed') %}<p>Concern about the provider? Report it privately below. Independent reviewers handle these reports. No release happens on a timeout.</p>{% endif %}
+    {{ safe.report('trade', trade.id, trade.status == 'matched') }}
+    {% if history %}
+    <details class="safety-panel"><summary>Trade progress · {{ history|length }} records</summary>
+        {% for row in history %}
+        <p>{{ row.created_at.strftime('%d %b %Y %H:%M') }} UTC · {{ 'Maker' if row.actor == trade.creator_id else 'Taker' if row.actor == trade.counterparty_id else 'Provider' }} · {{ row.detail }}</p>
+        {% endfor %}
+    </details>
+    {% endif %}
     {% set cancel_before_payment_url = url_for('main.cancel_before_payment', kind='p2p', id=trade.id) %}
     {% include '_cancel_before_payment.html' %}
-
-    <section class="rounded-xl border border-gfa-grey/15 bg-black/25 p-4 md:p-5" aria-labelledby="progress-title">
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 id="progress-title" class="font-bold text-white">Trade progress</h2>
-            <p class="text-xs text-gfa-grey">Current milestone: {{ trade.milestone|replace('_', ' ') }}</p>
-        </div>
-        <ol class="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-5">
-            {% for key, label in progress_steps %}
-            {% set is_complete = loop.index0 < room_guide.progress_index %}
-            {% set is_current = loop.index0 == room_guide.progress_index %}
-            <li class="flex items-center gap-3 rounded-lg border p-3 sm:block {{ 'border-gfa-light/40 bg-gfa-light/10' if is_current else 'border-gfa-grey/10 bg-black/20' }}" {% if is_current %}aria-current="step"{% endif %}>
-                <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold {{ 'border-gfa-light bg-gfa-light text-gfa-dark' if is_complete else 'border-white bg-white text-gfa-dark' if is_current else 'border-gfa-grey/25 text-gfa-grey' }}">
-                    {{ '✓' if is_complete else loop.index }}
-                </span>
-                <span class="text-sm {{ 'font-bold text-white' if is_complete or is_current else 'text-gfa-grey' }} sm:mt-2 sm:block">{{ label }}</span>
-            </li>
-            {% endfor %}
-        </ol>
-    </section>
 
     <div class="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(300px,0.85fr)]">
         <section id="trade-chat" class="rounded-2xl border border-gfa-grey/20 bg-black/30 p-5 md:p-6">
@@ -156,24 +116,29 @@
                 {% else %}
                     <div class="rounded-xl border border-dashed border-gfa-light/25 bg-gfa-light/5 p-6">
                         <p class="font-bold text-white">Start with the exact trade plan.</p>
+                        {% if escrow %}<p>Simulated case only. Do not share payment instructions or send any funds.</p>{% else %}
                         <p class="mt-1 text-sm leading-relaxed text-gfa-grey">Confirm addresses, amounts, {{ payment_asset.network_label }}{% if payment_asset.contract %} and the token contract{% endif %}, who sends first, and the number of confirmations with {{ counterparty_user.username }} before either person sends funds.</p>
+                        {% endif %}
                     </div>
                 {% endif %}
             </div>
 
             {% if not room_locked %}
             <form method="POST" action="{{ url_for('main.add_p2p_trade_message', trade_id=trade.id) }}" class="mt-5 space-y-3">
+                {{ safe.token() }}
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <label class="block text-sm font-bold text-white" for="message">Message {{ counterparty_user.username }}</label>
                     <span class="text-xs text-gfa-grey">Never post private keys or recovery phrases</span>
                 </div>
                 <textarea id="message" name="message" rows="4" required class="w-full rounded-xl border border-gfa-grey/30 bg-black/50 p-3 text-white placeholder:text-gfa-grey/70 focus:border-gfa-light focus:outline-none focus:ring-1 focus:ring-gfa-light" placeholder="Confirm a detail, share a public TXID, or explain what you are waiting for."></textarea>
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    {% if not escrow %}
                     <div class="flex flex-wrap gap-2" aria-label="Message starters">
                         <button type="button" data-message-starter="Let's confirm the exact HNS (Handshake) and {{ trade.quote_asset }} ({{ payment_asset.network_label }}) receiving addresses{% if payment_asset.contract %} and token contract{% endif %} before sending." class="rounded-full border border-gfa-grey/20 px-3 py-1.5 text-xs text-gfa-grey hover:border-gfa-light/40 hover:text-white">Confirm addresses &amp; network</button>
                         <button type="button" data-message-starter="Here is the public transaction ID: " class="rounded-full border border-gfa-grey/20 px-3 py-1.5 text-xs text-gfa-grey hover:border-gfa-light/40 hover:text-white">Share TXID</button>
                         <button type="button" data-message-starter="I am waiting for " class="rounded-full border border-gfa-grey/20 px-3 py-1.5 text-xs text-gfa-grey hover:border-gfa-light/40 hover:text-white">I’m waiting for…</button>
                     </div>
+                    {% endif %}
                     <button type="submit" class="shrink-0 rounded-lg bg-gfa-blue px-5 py-2.5 font-bold text-white transition hover:bg-blue-600">Post to room</button>
                 </div>
             </form>
@@ -193,7 +158,7 @@
                     <div class="flex justify-between gap-4"><dt class="text-gfa-grey">Method</dt><dd class="text-right text-white">{{ trade.payment_method }}</dd></div>
                     <div class="flex justify-between gap-4"><dt class="text-gfa-grey">Maker bond</dt><dd class="text-right text-white">{{ trade.maker_bond_amount }} Gems · {{ trade.maker_bond_status|replace('_', ' ') }}</dd></div>
                 </dl>
-                <p class="mt-4 rounded-lg border border-yellow-500/25 bg-yellow-950/20 p-3 text-xs leading-relaxed text-yellow-100">Agreed terms are fixed for this room. Total rounded to token precision; sender pays network fees separately. Confirm both receiving addresses and the payment network in chat, then verify them in your wallet.</p>
+                <p class="mt-4 rounded-lg border border-yellow-500/25 bg-yellow-950/20 p-3 text-xs leading-relaxed text-yellow-100">Agreed terms are fixed for this room. Total rounded to token precision; sender pays network fees separately. {% if escrow %}Never send funds or use an address from chat for this simulation.{% else %}Verify addresses, asset and network independently before sending.{% endif %}</p>
                 {% if trade.offer.notes %}
                 <div class="mt-4 border-t border-gfa-grey/10 pt-4">
                     <p class="text-xs font-bold uppercase tracking-wider text-gfa-grey">Original offer note</p>
@@ -234,7 +199,7 @@
         </aside>
     </div>
 
-    {% if trade.status == 'completed' %}
+    {% if trade.status == 'completed' and trade.admin_review_status != 'in_review' and not escrow %}
     <section id="feedback" class="rounded-2xl border border-gfa-light/40 bg-gfa-light/10 p-5 md:p-7">
         <div class="grid gap-5 lg:grid-cols-[1fr_320px]">
             <div>
@@ -254,6 +219,7 @@
             </div>
         </div>
         <form method="POST" action="{{ url_for('main.submit_p2p_trade_feedback', trade_id=trade.id) }}" class="mt-5 grid gap-4 lg:grid-cols-[180px_1fr_auto] lg:items-end">
+            {{ safe.token() }}
             <div>
                 <label class="mb-1 block text-sm font-bold text-white" for="rating">Rating</label>
                 <select id="rating" name="rating" class="w-full rounded-lg border border-gfa-grey/30 bg-black/50 p-3 text-white" required>
@@ -283,90 +249,12 @@
     </section>
     {% endif %}
 
-    <section class="rounded-xl border border-gfa-grey/20 bg-black/25 p-5">
-        <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <div>
-                <h2 class="font-bold text-white">Need to correct the record or report a problem?</h2>
-                <p class="mt-1 text-sm text-gfa-grey">Manual controls are kept here so they do not compete with the normal next step.</p>
-            </div>
-            {% if trade.status not in ['completed', 'canceled', 'disputed', 'no_show'] %}
-            <form method="POST" action="{{ url_for('main.p2p_trade_action', trade_id=trade.id) }}" onsubmit="return confirmDisputeAction(this)" class="shrink-0">
-                <input type="hidden" name="action" value="mark_disputed">
-                <input type="hidden" name="note" value="">
-                <button type="submit" class="w-full rounded-lg border border-red-400/50 bg-red-950/30 px-4 py-2.5 text-sm font-bold text-red-100 hover:bg-red-900/40">Open a dispute</button>
-            </form>
-            {% endif %}
-        </div>
-
-        <details class="mt-4 border-t border-gfa-grey/10 pt-4">
-            <summary class="cursor-pointer font-bold text-gfa-grey hover:text-white">Show manual room controls</summary>
-            <div class="mt-4 grid gap-5 lg:grid-cols-2">
-                <form method="POST" action="{{ url_for('main.update_p2p_trade', trade_id=trade.id) }}" class="space-y-3 rounded-lg border border-gfa-grey/15 bg-black/25 p-4" onsubmit="return confirmTradeUpdate(this)">
-                    <h3 class="font-bold text-white">Edit room record</h3>
-                    <div class="grid gap-3 sm:grid-cols-2">
-                        <div><label class="mb-1 block text-sm text-gfa-grey">Milestone</label><select name="milestone" class="w-full rounded border border-gfa-grey/30 bg-black/50 p-2 text-white">{% for option in ['matched', 'payment_sent', 'payment_received', 'released', 'completed'] %}<option value="{{ option }}" {{ 'selected' if trade.milestone == option else '' }}>{{ option|replace('_', ' ') }}</option>{% endfor %}</select></div>
-                        <div><label class="mb-1 block text-sm text-gfa-grey">Trade status</label><select name="status" class="w-full rounded border border-gfa-grey/30 bg-black/50 p-2 text-white">{% for option in ['matched', 'completed', 'canceled', 'disputed', 'no_show'] %}<option value="{{ option }}" {{ 'selected' if trade.status == option else '' }}>{{ option|replace('_', ' ') }}</option>{% endfor %}</select></div>
-                    </div>
-                    <div><label class="mb-1 block text-sm text-gfa-grey">Alice / HNS TXID</label><input type="text" name="alice_lock_txid" value="{{ trade.alice_lock_txid or '' }}" class="w-full rounded border border-gfa-grey/30 bg-black/50 p-2 text-white"></div>
-                    <div><label class="mb-1 block text-sm text-gfa-grey">Bob / {{ trade.quote_asset }} TXID · {{ payment_asset.network_label }}</label><input type="text" name="bob_lock_txid" value="{{ trade.bob_lock_txid or '' }}" class="w-full rounded border border-gfa-grey/30 bg-black/50 p-2 text-white"></div>
-                    <div><label class="mb-1 block text-sm text-gfa-grey">Latest room note</label><textarea name="latest_note" rows="3" class="w-full rounded border border-gfa-grey/30 bg-black/50 p-2 text-white">{{ trade.latest_note or '' }}</textarea></div>
-                    <button type="submit" class="w-full rounded bg-gfa-grey/20 py-2 font-bold text-white hover:bg-gfa-grey/30">Save manual correction</button>
-                </form>
-
-                <div class="rounded-lg border border-gfa-grey/15 bg-black/25 p-4">
-                    <h3 class="font-bold text-white">Close or override the room</h3>
-                    <p class="mt-1 text-sm text-gfa-grey">These actions change the shared status immediately. Use them only when the guided flow does not fit what happened.</p>
-                    <div class="mt-4 grid gap-2">
-                        {% for action, label, prompt in [
-                            ('mark_payment_sent', 'Record first payment / lock sent', 'Has the first payment or lock actually been sent?'),
-                            ('mark_payment_received', 'Confirm first payment / lock', 'Has the first payment or lock been independently verified?'),
-                            ('mark_released', 'Record other side released', 'Has the other side actually been sent or claimed?'),
-                            ('mark_completed', 'Mark trade complete', 'Are both parties fully settled?'),
-                            ('mark_no_show', 'Close as no-show', 'Close this trade and report the counterparty as a no-show?'),
-                            ('mark_canceled', 'Cancel trade', 'Cancel this trade for both parties?')
-                        ] %}
-                        <form method="POST" action="{{ url_for('main.p2p_trade_action', trade_id=trade.id) }}" onsubmit="return confirmTradeAction(this)" data-confirm="{{ prompt }}">
-                            <input type="hidden" name="action" value="{{ action }}"><input type="hidden" name="note" value="Updated from manual room controls.">
-                            <button type="submit" class="w-full rounded border border-gfa-grey/20 bg-black/30 px-3 py-2 text-left text-sm text-gfa-grey hover:border-gfa-grey/40 hover:text-white">{{ label }}</button>
-                        </form>
-                        {% endfor %}
-                    </div>
-                </div>
-            </div>
-        </details>
-
-        {% if trade.admin_review_status != 'resolved' and trade.admin_review_status != 'unreviewed' %}
-        <div class="mt-5 rounded-lg border border-yellow-500/30 bg-yellow-950/20 p-4 text-sm text-yellow-100">
-            <p class="font-bold text-white">Admin review: {{ trade.admin_review_status|replace('_', ' ') }}</p>
-            <p class="mt-1">Resolution: {{ trade.admin_resolution or 'Pending' }}</p>
-            {% if trade.admin_notes %}<p class="mt-2">{{ trade.admin_notes }}</p>{% endif %}
-        </div>
-        {% endif %}
-    </section>
-
     <section class="rounded-xl border border-red-400/20 bg-red-950/15 p-4 text-sm leading-relaxed text-red-100">
         <strong class="text-white">Stay safe:</strong> Never share a seed phrase, private key, wallet password, or guest recovery key. Verify addresses in your own wallet. If the other party changes the agreed amount or address unexpectedly, stop and document it here.
     </section>
 </div>
 
 <script>
-    function confirmTradeAction(form) {
-        return window.confirm(form.dataset.confirm || 'Record this trade action for both parties?');
-    }
-
-    function confirmDisputeAction(form) {
-        const note = window.prompt('Briefly explain what happened for the shared record:', '');
-        if (note === null) return false;
-        form.querySelector('[name="note"]').value = note.trim() || 'Dispute opened from the trade room.';
-        return window.confirm('Open a dispute and send this trade to review?');
-    }
-
-    function confirmTradeUpdate(form) {
-        const milestone = form.querySelector('[name="milestone"]')?.value || 'current milestone';
-        const status = form.querySelector('[name="status"]')?.value || 'current status';
-        return window.confirm(`Save this manual correction for both parties?\n\nMilestone: ${milestone}\nStatus: ${status}`);
-    }
-
     document.querySelectorAll('[data-message-starter]').forEach((button) => {
         button.addEventListener('click', () => {
             const message = document.getElementById('message');

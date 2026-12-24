@@ -14,7 +14,8 @@
         <a href="{{ url_for('main.profile') }}">Profile</a>
         <a href="{{ url_for('main.activity') }}">Activity</a>
         {% if session.get('auth_method') == 'guest' %}<a href="{{ url_for('auth.guest_recovery') }}">Guest Recovery Key</a><a href="{{ url_for('auth.login') }}">Connect GFAVIP for Gems</a>{% endif %}
-        {% if session.get('tier') == 'team' %}<a href="{{ url_for('admin.credit') }}">Admin</a>{% endif %}
+        {% if escrow_pilot() and session.get('auth_method') == 'gfavip' %}<a href="{{ url_for('safety.cases') }}">Provider cases · simulation</a>{% endif %}
+        {% if session.get('tier') == 'team' %}<a href="{{ url_for('safety.queue') }}">Safety reviews</a><a href="{{ url_for('admin.credit') }}">Admin</a>{% endif %}
         {% endif %}
         <a href="{{ url_for('main.tutorial') }}">Trading tutorial</a>
         <a href="{{ url_for('main.gems_guide') }}">What are Gems?</a>
