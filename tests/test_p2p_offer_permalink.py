@@ -1,3 +1,4 @@
+import re
 import unittest
 from datetime import datetime
 from unittest.mock import patch
@@ -38,16 +39,15 @@ class P2POfferPermalinkTests(unittest.TestCase):
             user_session['tier'] = 'paid'
             user_session['auth_method'] = 'gfavip'
             user_session['token'] = 'test-token'
+            user_session['trade_safety_token'] = 'test-token'
 
     def _post_bonded_offer(self, client, gems_stake='2', follow_redirects=False):
-        return client.post('/p2p/offers', data={
-            'side': 'buy',
-            'amount_hns': '1000',
-            'price': '0.00000004',
-            'gems_stake': gems_stake,
-            'payment_method': 'Manual Wallet Transfer',
-            'notes': 'Bonded offer.',
-        }, follow_redirects=follow_redirects)
+        data = dict(side='buy', amount_hns='1000', price='0.00000004', gems_stake=gems_stake,
+                    payment_method='Manual Wallet Transfer', notes='Bonded offer.', safety_token='test-token')
+        review = client.post('/p2p/offers', data={**data, '_form_action': 'review'})
+        data['review_key'] = re.search('name="review_key" value="([^"]+)"', review.get_data(as_text=True))[1]
+        self.submitted = data
+        return client.post('/p2p/offers', data=data, follow_redirects=follow_redirects)
 
     def test_new_offer_redirects_owner_to_shareable_permalink(self):
         owner = self.app.test_client()
@@ -111,8 +111,8 @@ class P2POfferPermalinkTests(unittest.TestCase):
         self.assertIn('HNS buyer', buyer_body)
         self.assertIn('You send BTC', buyer_body)
         self.assertIn('Confirm the trade plan together', buyer_body)
-        self.assertIn('Record first payment / lock sent', buyer_body)
-        self.assertIn('Next: confirm the trade plan', buyer_body)
+        self.assertIn('Propose sending order', buyer_body)
+        self.assertNotIn('mark_payment_sent', buyer_body)
 
         seller_room = seller.get('/p2p/trades/1')
         seller_body = seller_room.get_data(as_text=True)
@@ -127,15 +127,22 @@ class P2POfferPermalinkTests(unittest.TestCase):
         seller = self.app.test_client()
         seller.post('/p2p/offers/1/accept')
 
-        response = buyer.post('/p2p/trades/1/action', base_url='https://liquidity.spot', data={
-            'action': 'mark_payment_sent',
-            'note': 'BTC transfer sent and TXID shared.',
-        }, follow_redirects=True)
-        body = response.get_data(as_text=True)
-
-        self.assertEqual(response.status_code, 200)
+        for client, url, action, version in [
+                (buyer, 'https://liquidity.spot', 'propose', '0'),
+                (seller, 'http://localhost', 'agree', '1'),
+                (buyer, 'https://liquidity.spot', 'mark_payment_sent', '2')]:
+            with client.session_transaction(base_url=url) as state:
+                state['trade_safety_token'] = 'test'
+            response = client.post('/p2p/trades/1/action', base_url=url, data={
+                'action': action, 'version': version, 'first': 'buyer', 'txid': 'a' * 64,
+                'safety_token': 'test', 'confirmed': 'yes',
+                'note': 'BTC transfer sent and TXID shared.' if version == '2' else '',
+            }, follow_redirects=True)
+            self.assertEqual(response.status_code, 200)
+        self.assertNotIn('mark_payment_received', response.get_data(as_text=True))
+        body = seller.get('/p2p/trades/1').get_data(as_text=True)
         self.assertIn('Verify the first transfer', body)
-        self.assertIn('Confirm first payment / lock', body)
+        self.assertIn('I received BTC', body)
         self.assertIn('BTC transfer sent and TXID shared.', body)
 
     def test_gems_guide_explains_bonds_without_requiring_login(self):
@@ -162,8 +169,11 @@ class P2POfferPermalinkTests(unittest.TestCase):
         self._sign_in_gfavip_user(maker)
 
         with patch('routes.main.is_wallet_service_configured', return_value=True), \
-                patch('routes.main.wallet_deduct_gems', return_value={}) as deduct:
+                patch('routes.main.wallet_deduct_gems', return_value={
+                    'amountDeducted': 2, 'userId': 'maker', 'success': True, 'transactionId': 'test-lock'
+                }) as deduct:
             response = self._post_bonded_offer(maker)
+            self.assertEqual(maker.post('/p2p/offers', data=self.submitted).status_code, 409)
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers['Location'], '/p2p/offers/1')
@@ -174,6 +184,21 @@ class P2POfferPermalinkTests(unittest.TestCase):
             self.assertEqual(offer.status, 'open')
             self.assertEqual(offer.maker_bond_status, 'locked')
             self.assertIsNotNone(offer.maker_bond_locked_at)
+
+    def test_unconfirmed_or_misdirected_debit_never_advertises_a_bond(self):
+        maker = self.app.test_client()
+        self._sign_in_gfavip_user(maker)
+        receipt = dict(amountDeducted=2, userId='maker', success=True, transactionId='test-debit')
+        for data in [None, {}, dict(receipt, success=False), dict(receipt, userId='other'),
+                     dict(receipt, transactionId=''), dict(receipt, amountDeducted=1)]:
+            with self.subTest(data=data), patch('routes.main.is_wallet_service_configured', return_value=True), \
+                    patch('routes.main.wallet_deduct_gems', return_value=data) as deduct:
+                self.assertEqual(self._post_bonded_offer(maker).status_code, 400)
+                self.assertEqual(maker.post('/p2p/offers', data=self.submitted).status_code, 409)
+                deduct.assert_called_once()
+        with self.app.app_context():
+            self.assertEqual(P2POffer.query.filter_by(status='open').count(), 0)
+            self.assertEqual(P2POffer.query.filter_by(status='bond_failed').count(), 6)
 
     def test_insufficient_gems_prevents_offer_from_going_live(self):
         maker = self.app.test_client()
@@ -188,9 +213,9 @@ class P2POfferPermalinkTests(unittest.TestCase):
 
         body = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 400)
-        self.assertIn('Your Gems bond could not be locked', body)
+        self.assertIn('Your Gems bond could not be confirmed', body)
         self.assertIn('Offer #1 was not posted', body)
-        self.assertIn('You need 2 Gems available', body)
+        self.assertIn('Your 2 Gems debit may still have gone through', body)
         with self.app.app_context():
             offer = db.session.get(P2POffer, 1)
             self.assertEqual(offer.status, 'bond_failed')
@@ -270,8 +295,11 @@ class P2POfferPermalinkTests(unittest.TestCase):
             db.session.commit()
 
         with patch('routes.main.is_wallet_service_configured', return_value=True), \
-                patch('routes.main.wallet_credit_gems', return_value={}) as credit:
-            response = maker.post('/p2p/offers/1/cancel')
+                patch('routes.main.wallet_credit_gems', return_value={
+                    'amountCredited': 2, 'userId': 'maker', 'success': True, 'transactionId': 'test-return'
+                }) as credit:
+            self.assertEqual(maker.post('/p2p/offers/1/cancel').status_code, 400)
+            response = maker.post('/p2p/offers/1/cancel', data={'safety_token': 'test-token'})
 
         self.assertEqual(response.status_code, 302)
         credit.assert_called_once()

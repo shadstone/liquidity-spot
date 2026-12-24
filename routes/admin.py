@@ -1,8 +1,9 @@
-from flask import Blueprint, render_template, request, flash, redirect, url_for, session
+from flask import abort, Blueprint, render_template, request, flash, redirect, url_for, session
 from routes.auth import login_required
 from functools import wraps
 from datetime import datetime
 from models import P2PTrade, Swap, SwapMessage, User, db
+from services import trade_safety as safety
 from services.gems_service import GemsServiceError, credit_gems as wallet_credit_gems, is_wallet_service_configured
 from services.trade_events import emit_trade_event, lock_trade_bond_writes
 
@@ -21,10 +22,12 @@ def admin_required(f):
 @login_required
 @admin_required
 def credit():
+    uid = safety.reviewer()
     recent_p2p_trades = P2PTrade.query.order_by(P2PTrade.updated_at.desc()).limit(20).all()
     flagged_p2p_trades = P2PTrade.query.filter(
-        (P2PTrade.status.in_(['disputed', 'no_show', 'canceled'])) |
-        (P2PTrade.admin_review_status != 'resolved')
+        (P2PTrade.admin_review_status == 'in_review') |
+        (P2PTrade.status.in_(['disputed', 'no_show']) & (P2PTrade.admin_review_status != 'resolved')) |
+        P2PTrade.maker_bond_status.in_(['reconcile', 'refunding'])
     ).order_by(P2PTrade.updated_at.desc()).all()
     recent_swaps = Swap.query.order_by(Swap.updated_at.desc()).limit(20).all()
     flagged_swaps = Swap.query.filter(
@@ -34,7 +37,8 @@ def credit():
     return render_template(
         'admin.html',
         recent_p2p_trades=recent_p2p_trades,
-        flagged_p2p_trades=flagged_p2p_trades,
+        flagged_p2p_trades=[t for t in flagged_p2p_trades if not safety.conflicted(t, uid)],
+        history=safety.history,
         recent_swaps=recent_swaps,
         flagged_swaps=flagged_swaps
     )
@@ -71,72 +75,65 @@ def credit_gems():
 @login_required
 @admin_required
 def resolve_p2p_trade(trade_id):
+    safety.require_token()
+    uid = safety.reviewer()
     trade = P2PTrade.query.get_or_404(trade_id)
-    bond_action = request.form.get('bond_action') or 'none'
-    if bond_action in ('refund_full', 'slash_full'):
-        # Lock both business rows before mutation, event locks and any credit.
-        lock_trade_bond_writes(trade)
-    admin_review_status = request.form.get('admin_review_status') or trade.admin_review_status
-    admin_resolution = request.form.get('admin_resolution') or trade.admin_resolution
-    admin_notes = request.form.get('admin_notes')
-    status = request.form.get('status') or trade.status
-
-    trade.admin_review_status = admin_review_status
-    trade.admin_resolution = admin_resolution
-    trade.status = status
-    if admin_notes is not None:
-        trade.admin_notes = admin_notes
-
-    event_kind = 'p2p.dispute_opened' if status == 'disputed' else (
-        'p2p.trade_canceled' if status == 'canceled' else 'p2p.trade_updated'
-    )
-    # Admin resolutions are system events, never counterparty messages or notes.
-    # Complete journal validation, locking and inserts before a wallet credit.
-    emit_trade_event(trade, event_kind, None)
-
-    if bond_action == 'refund_full' and trade.maker_bond_status == 'locked' and trade.maker_bond_amount > 0:
-        if not is_wallet_service_configured():
-            flash('Wallet Service API is not configured, so the maker bond cannot be refunded yet.', 'error')
-            return redirect(url_for('admin.credit'))
-
-        try:
-            wallet_credit_gems(
-                trade.creator_id,
-                trade.maker_bond_amount,
-                f'Liquidity.spot admin refund for maker bond on P2P trade #{trade.id}',
-                metadata={
-                    'service': 'liquidity-spot',
-                    'trade_id': trade.id,
-                    'offer_id': trade.offer_id,
-                    'operation_type': 'maker_bond_refund_admin',
-                    'resolution_type': admin_resolution or status
-                }
-            )
-            trade.maker_bond_status = 'refunded'
-            trade.maker_bond_released_at = datetime.utcnow()
-            trade.maker_bond_resolution = 'refunded'
-            trade.maker_bond_error = None
-            trade.offer.maker_bond_status = 'refunded'
-            trade.offer.maker_bond_released_at = trade.maker_bond_released_at
-            trade.offer.maker_bond_resolution = 'refunded'
-            trade.offer.maker_bond_error = None
-        except GemsServiceError as exc:
-            trade.maker_bond_error = str(exc)
-            flash(f'Could not refund maker bond: {exc}', 'error')
-            return redirect(url_for('admin.credit'))
-
-    if bond_action == 'slash_full' and trade.maker_bond_status == 'locked' and trade.maker_bond_amount > 0:
-        trade.maker_bond_status = 'slashed'
-        trade.maker_bond_released_at = datetime.utcnow()
-        trade.maker_bond_resolution = 'slashed_full'
-        trade.maker_bond_error = None
-        trade.offer.maker_bond_status = 'slashed'
-        trade.offer.maker_bond_released_at = trade.maker_bond_released_at
-        trade.offer.maker_bond_resolution = 'slashed_full'
-        trade.offer.maker_bond_error = None
-
-    db.session.commit()
-    flash(f'P2P trade #{trade.id} admin review updated.', 'success')
+    lock_trade_bond_writes(trade)
+    if safety.conflicted(trade, uid):
+        abort(403)
+    if (trade.status not in ('disputed', 'no_show', 'canceled')
+            or (trade.status == 'canceled' and trade.admin_review_status != 'in_review')
+            or trade.admin_review_status == 'resolved'
+            or trade.maker_bond_status in ('refunding', 'reconcile')
+            or request.form.get('version') != str(trade.flow.version if trade.flow else 0)):
+        abort(409, 'No current dispute to resolve or wallet reconciliation pending.')
+    note = request.form.get('reason', '').strip()
+    decision = request.form.get('decision')
+    bond = request.form.get('bond_action', 'none')
+    if (not 3 <= len(note) <= 1000 or '\x00' in note or decision not in ('resume', 'canceled', 'no_show')
+            or bond not in ('none', 'refund_full', 'slash_full')):
+        abort(400)
+    if (trade.terms_snapshot or {}).get('escrow') and (bond != 'none' or not safety.pilot()):
+        abort(409)
+    if decision == 'resume':
+        if (trade.status != 'disputed' or bond != 'none' or
+                (not trade.flow and not safety.can_start(trade)) or
+                (trade.flow and trade.flow.provider_id and not safety.provider_for(trade.flow.quote, lock=True))):
+            abort(409, 'Cannot resume an invalid or unavailable case.')
+        trade.status = 'matched'
+    else:
+        if trade.status != 'disputed' and decision != trade.status:
+            abort(409)
+        if (trade.offer.maker_bond_status == 'locked') != (trade.maker_bond_status == 'locked'):
+            abort(409, 'Inconsistent bond records need reconciliation.')
+        if (bond != 'none') != (trade.maker_bond_status == 'locked'):
+            abort(409, 'A locked bond requires an explicit decision.')
+        if bond != 'none' and (trade.offer.creator_id != trade.creator_id or trade.offer.maker_bond_status != 'locked'
+                or trade.maker_bond_amount <= 0 or trade.offer.gems_stake != trade.maker_bond_amount):
+            abort(409)
+        if bond == 'refund_full' and not is_wallet_service_configured():
+            abort(409, 'Wallet unavailable. Keep the bond on hold.')
+        trade.status = decision
+    if trade.flow:
+        trade.flow.version += 1
+    trade.admin_review_status, trade.admin_resolution, trade.admin_notes = 'resolved', decision, note
+    if decision == 'resume' and not safety.current_step(trade, trade.creator_id):
+        abort(409, 'This record cannot resume safely.')
+    trade.last_actor_user_id = None
+    trade.latest_note = 'Review decision · ' + decision.replace('_', ' ') + '. No transfer executed by the platform.'
+    safety.record('trade', trade.id, decision, bond + ' · ' + note)
+    if bond == 'slash_full':
+        for row in (trade, trade.offer):
+            row.maker_bond_status = 'slashed'
+            row.maker_bond_released_at = datetime.utcnow()
+            row.maker_bond_resolution = 'slashed_full'
+            row.maker_bond_error = None
+    emit_trade_event(trade, 'p2p.trade_canceled' if decision == 'canceled' else 'p2p.trade_updated', None)
+    if bond == 'refund_full':
+        safety.refund(trade, wallet_credit_gems)
+    else:
+        db.session.commit()
+    flash(f'P2P trade #{trade.id} review recorded.', 'success')
     return redirect(url_for('admin.credit'))
 
 

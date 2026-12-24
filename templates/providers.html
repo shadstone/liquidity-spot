@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% import '_safety.html' as safe with context %}
+{% block content %}
+<div class="safety-panel mx-auto max-w-3xl">
+<a href="{{ url_for('main.p2p') }}">← Marketplace</a>
+<h1>Community providers</h1>
+<p>Simulation only. Never send funds or trust a contact supplied by chat. Two reviewers check each provider for one payment network. Approval does not guarantee payment.</p>
+<a href="{{ url_for('safety.cases') }}">My provider cases →</a>
+{% for r in providers %}
+<article class="safety-panel">
+    <h2>{{ r.user.username }} · {{ assets[r.asset].label }}</h2>
+    <p>Approval {{ r.key }} · reviewed {{ r.approved_at.strftime('%d %b %Y') }} · expires {{ r.expires_at.strftime('%d %b %Y %H:%M') }} UTC</p>
+    <p>HNS seller pays {{ r.fee_bps / 100 }}% on top. Maximum deposit including fee {{ r.limit_hns }} HNS.</p>
+</article>
+{% else %}<p>No providers are currently approved.</p>{% endfor %}
+<a href="{{ url_for('main.p2p', view='post') }}">Post an offer →</a>
+</div>
+{% endblock %}

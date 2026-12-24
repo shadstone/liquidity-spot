@@ -65,6 +65,9 @@ def main():
             engine = db.engine
             # Remove only the new columns in this disposable synthetic cluster.
             with engine.begin() as connection:
+                connection.execute(text('ALTER TABLE p2p_offers DROP COLUMN escrow_policy'))
+                for table in ('p2p_reviews', 'p2p_settlements', 'p2p_reports', 'p2p_safety_records'):
+                    connection.execute(text(f'DROP TABLE {table}'))
                 connection.execute(text('ALTER TABLE p2p_offers DROP COLUMN expires_at'))
                 connection.execute(text('ALTER TABLE p2p_offers DROP COLUMN availability_confirmed_at'))
             old_columns = {table: [column['name'] for column in inspect(engine).get_columns(table)]
@@ -89,7 +92,9 @@ def main():
                     env=startup_env, cwd=ROOT), range(2)))
             assert snapshot() == before, 'Migration changed original data'
             with engine.connect() as connection:
-                assert connection.execute(text('SELECT expires_at, availability_confirmed_at FROM p2p_offers')).one() == (None, None)
+                assert connection.execute(text('SELECT expires_at, availability_confirmed_at, escrow_policy FROM p2p_offers')).one() == (None, None, None)
+                assert {'p2p_reviews', 'p2p_settlements', 'p2p_reports', 'p2p_safety_records'}.issubset(
+                    inspect(connection).get_table_names())
             print('PASS: repeated/concurrent PostgreSQL migration preserves every original column and row')
             print('PASS: two real startup workers and database-backed marketplace pages')
 

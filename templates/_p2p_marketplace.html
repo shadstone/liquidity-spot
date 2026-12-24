@@ -1,7 +1,8 @@
+{% import '_safety.html' as safe with context %}
 <header class="rounded-xl border border-gfa-grey/20 bg-black/30 p-5 sm:p-7">
     <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-            <p class="text-sm font-bold text-yellow-200">Manual P2P · no escrow</p>
+            <p class="text-sm font-bold text-yellow-200">{% if escrow_pilot() %}<a href="{{ url_for('safety.directory') }}" class="underline">Community providers · simulation only</a>{% else %}Manual P2P · no escrow{% endif %}</p>
             <h1 class="mt-2 text-3xl font-bold text-white sm:text-4xl">P2P Marketplace</h1>
             <p class="mt-3 max-w-2xl text-gfa-grey">Find an offer, ask questions, then review the terms. Accepting opens a private trade room; payments happen separately in your own wallets.</p>
         </div>
@@ -24,6 +25,9 @@
     <form method="GET" action="{{ url_for('main.p2p') }}" class="rounded-xl border border-gfa-grey/20 bg-black/25 p-4">
         {% if filter_error %}<p role="alert" class="mb-4 rounded-lg border border-red-300/40 p-3 text-red-100">{{ filter_error }}</p>{% endif %}
         <input type="hidden" name="view" value="{{ marketplace_view }}">
+        {% if escrow_pilot() and marketplace_view == 'available' %}
+        <label class="mb-3 block"><input type="checkbox" name="escrow" value="available" {{ 'checked' if escrow_filter }}> Offers with community escrow · simulation</label>
+        {% endif %}
         <fieldset class="flex flex-wrap gap-3">
             <legend class="mb-2 text-sm font-bold text-white">I want to</legend>
             {% for value, label in [('buy', 'Buy HNS'), ('sell', 'Sell HNS'), ('all', 'See both sides')] %}
@@ -49,13 +53,14 @@
         <article id="offer-{{ offer.id }}" aria-labelledby="offer-title-{{ offer.id }}" class="min-w-0 space-y-4 rounded-xl border border-gfa-grey/25 bg-black/30 p-5">
             <div class="flex flex-wrap items-start justify-between gap-2">
                 <div class="min-w-0">
-                    <p class="text-xs font-bold text-yellow-200">Manual P2P · no escrow</p>
+                    <p class="text-xs font-bold text-yellow-200">{% if offer.escrow_policy %}Escrow {{ offer.escrow_policy.mode }} · simulation · seller fee {{ offer.escrow_policy.fee }} HNS{% else %}Manual P2P · no escrow{% endif %}</p>
                     <h3 id="offer-title-{{ offer.id }}" class="mt-1 break-words text-lg font-bold text-white">Offer #{{ offer.id }} · {{ offer.creator.username }}</h3>
                     <p class="text-sm text-gfa-grey">Maker wants to {{ offer.side }} HNS · {{ offer.payment_asset.label }}</p>
                 </div>
                 <span class="rounded bg-white/10 px-2 py-1 text-xs font-bold text-gfa-grey">{{ offer.availability_label }}</span>
             </div>
             {% if marketplace_view == 'available' %}
+                {{ safe.badge(maker_checks.get(offer.creator_id), offer.creator.tier == 'guest') }}
                 {% include '_p2p_offer_summary.html' %}
             {% else %}
                 <p class="trade-amount text-lg font-bold text-white">{{ format_decimal(offer.settlement_amount_hns) }} HNS for {{ format_decimal(offer.quote_total) }} {{ offer.quote_asset }}</p>

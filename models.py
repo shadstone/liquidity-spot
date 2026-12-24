@@ -111,6 +111,7 @@ class P2POffer(db.Model):
     maker_bond_resolution = db.Column(db.String(30))
     maker_bond_error = db.Column(db.Text)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    escrow_policy = db.Column(db.JSON(none_as_null=True))
     availability_confirmed_at = db.Column(db.DateTime, nullable=True)
     expires_at = db.Column(db.DateTime, nullable=True)
     creator = db.relationship('User', backref='p2p_offers')

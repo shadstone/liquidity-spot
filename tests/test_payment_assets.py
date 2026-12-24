@@ -160,12 +160,20 @@ class MultiAssetP2PTests(unittest.TestCase):
     def test_invalid_evm_hash_does_not_partially_update_room(self):
         self.create_offer('usdc-base')
         self.taker.post('/p2p/offers/1/accept', data={'confirm_network': 'yes'})
-        self.taker.post('/p2p/trades/1/update', data={'milestone': 'payment_sent', 'bob_lock_txid': 'aa' * 32})
+        for client, action, version in [(self.taker, 'propose', '0'), (self.maker, 'agree', '1')]:
+            with client.session_transaction() as state:
+                state['trade_safety_token'] = 'test'
+            res = client.post('/p2p/trades/1/action', data=dict(safety_token='test', version=version,
+                              action=action, first='buyer', confirmed='yes'))
+            self.assertEqual(res.status_code, 302)
+        data = dict(action='mark_payment_sent', version='2', confirmed='yes', safety_token='test', txid='aa' * 32)
+        self.assertEqual(self.taker.post('/p2p/trades/1/action', data=data).status_code, 400)
         with self.app.app_context():
             trade = db.session.get(P2PTrade, 1)
             self.assertEqual(trade.milestone, 'matched')
             self.assertIsNone(trade.bob_lock_txid)
-        self.taker.post('/p2p/trades/1/update', data={'bob_lock_txid': '0x' + 'aa' * 32})
+        data['txid'] = '0x' + 'aa' * 32
+        self.assertEqual(self.taker.post('/p2p/trades/1/action', data=data).status_code, 302)
         with self.app.app_context():
             self.assertEqual(db.session.get(P2PTrade, 1).bob_lock_txid, '0x' + 'aa' * 32)
 

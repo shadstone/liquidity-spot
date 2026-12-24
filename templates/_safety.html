@@ -1,0 +1,111 @@
+{% macro token() %}<input type="hidden" name="safety_token" value="{{ safety_token() }}">{% endmacro %}
+
+{% macro badge(check, guest=false) %}
+{% if check %}
+<div class="my-2 text-sm text-gfa-grey">
+    {% if guest %}Guest account · {% endif %}{% if check.verified %}<strong class="text-gfa-light">Identity reviewed</strong> {{ check.verified.approved_at.strftime('%d %b %Y') }} · valid through {{ check.verified.expires_at.strftime('%d %b %Y %H:%M') }} UTC{% else %}Identity unverified{% endif %}
+    · {{ check.count }} mutually confirmed direct trades
+    <p class="text-xs">Neither identity checks nor past trades guarantee payment.</p>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro quote(q, amount) %}
+<section class="safety-panel">
+    <strong class="text-yellow-200">Simulation only · Never send funds</strong>
+    <h3>Community escrow {{ q.mode }} · {{ q.name }}</h3>
+    <p>Approval {{ q.key }} · {{ q.asset }} · reviewed {{ q.reviewed[:10] }} · valid until {{ q.expires[:16]|replace('T', ' ') }} UTC</p>
+    <dl class="grid gap-3 sm:grid-cols-3">
+        <div><dt>Buyer receives</dt><dd>{{ format_decimal(amount) }} HNS</dd></div>
+        <div><dt>Seller pays {{ q.fee_bps / 100 }}%</dt><dd>{{ q.fee }} HNS fee</dd></div>
+        <div><dt>Seller deposits</dt><dd>{{ q.deposit }} HNS</dd></div>
+    </dl>
+    <p>The provider holds only the simulated HNS side. The buyer pays the seller directly. The provider earns the fee only after the buyer confirms receipt. No deposit addresses, transfers or payouts are issued here.</p>
+    <p>Approval is limited to this route and a {{ q.limit }} HNS deposit per case. Never follow payment instructions in chat. A dispute pauses the case for independent review. There is no automatic release or refund on timeout.</p>
+</section>
+{% endmacro %}
+
+{% macro report(kind, id, active=false) %}
+<details class="safety-panel">
+    <summary>{{ 'Pause trade and report a problem' if active else 'Report a concern privately' }}</summary>
+    <form method="post" action="{{ url_for('safety.report', kind=kind, target_id=id) }}">
+        {{ token() }}
+        <label>What happened? Only independent reviewers see this report. Omit keys and passwords.
+            <textarea name="reason" minlength="3" maxlength="1000" required></textarea>
+        </label>
+        {% if active %}<p>This stops further steps in the room. It cannot freeze or reverse funds outside the app.</p>{% endif %}
+        <button class="danger">{{ 'Pause and report' if active else 'Send private report' }}</button>
+    </form>
+</details>
+{% endmacro %}
+
+{% macro next_step(trade, step, provider=false, eligible=true) %}
+{% set q = (trade.terms_snapshot or {}).get('escrow') %}
+<section class="safety-panel">
+    {% if q and trade.flow %}
+        <p>Fee · {{ trade.flow.fee_status }}{% if trade.flow.reference %} · Test case {{ trade.flow.reference }}{% endif %}</p>
+    {% endif %}
+    {% if trade.status == 'disputed' or trade.admin_review_status == 'in_review' %}
+        <h2>Review in progress · Stop all transfers</h2>
+        <p>Further steps are paused. Keep your evidence. This cannot freeze funds outside Liquidity.spot.</p>
+        {% if q and trade.flow %}
+            <p>{{ 'Provider acknowledged the hold' if trade.flow.hold_confirmed_at else 'Hold requested · provider acknowledgement pending' }}</p>
+            {% if provider and eligible and not trade.flow.hold_confirmed_at %}
+                <form method="post">{{ token() }}<input type="hidden" name="version" value="{{ trade.flow.version }}">
+                    <button name="action" value="ack_hold">Acknowledge hold</button></form>
+            {% endif %}
+        {% endif %}
+    {% elif step %}
+        <h2>{{ step.title }}</h2>
+        {% if q and step.stage == 'invited' %}<p>Do not send funds. No provider has accepted this assignment yet.</p>{% endif %}
+        {% if not q %}
+            <p>Direct trade · No escrow. Check the network, recipient, amount and confirmations in your own wallet. A message, screenshot or TXID alone cannot prove payment.</p>
+            {% if step.stage in ['sent','released'] %}
+                {% set sender = trade.flow.first_sender if step.stage == 'sent' else (trade.creator_id if trade.flow.first_sender == trade.counterparty_id else trade.counterparty_id) %}
+                {% set seller = trade.creator_id if trade.side == 'sell' else trade.counterparty_id %}
+                <p>Check {{ 'HNS' if sender == seller else trade.quote_asset }} TXID <code>{{ trade.alice_lock_txid if sender == seller else trade.bob_lock_txid }}</code></p>
+            {% endif %}
+        {% endif %}
+        {% if step.action %}
+            <form method="post" {% if not provider %}action="{{ url_for('main.p2p_trade_action', trade_id=trade.id) }}"{% endif %}>
+                {{ token() }}<input type="hidden" name="version" value="{{ step.version }}">
+                <input type="hidden" name="action" value="{{ step.action }}">
+                {% if step.action == 'propose' %}
+                <label>Who sends first?
+                    <select name="first" required><option value="">Choose an order</option>
+                    <option value="buyer">HNS buyer sends {{ trade.quote_asset }} first</option>
+                    <option value="seller">HNS seller sends HNS first</option></select>
+                </label>
+                {% elif step.action in ['mark_payment_sent','mark_released'] %}
+                <label>Transaction ID from your wallet<input name="txid" required autocomplete="off" maxlength="66"></label>
+                {% endif %}
+                <label><input type="checkbox" name="confirmed" value="yes" required>
+                    {% if q %}I confirm this simulated step and the fee terms. No funds will move.
+                    {% elif step.action in ['propose','agree'] %}I checked the amounts, networks and sending order.
+                    {% else %}I checked this transfer independently in my wallet.{% endif %}
+                </label>
+                <button>{{ step.label }}</button>
+            </form>
+            {% if provider and step.stage == 'invited' %}
+                <form method="post">{{ token() }}<input type="hidden" name="version" value="{{ step.version }}">
+                    <button class="danger" name="action" value="decline">Decline and request review</button></form>
+            {% endif %}
+        {% else %}
+            <p>Waiting for the other participant. Reload to check progress. Do not send anything yet.</p>
+            {% if not q and step.stage in ('sent','released') %}
+                <details><summary>Correct my transaction ID before receipt</summary>
+                <form method="post" action="{{ url_for('main.update_p2p_trade', trade_id=trade.id) }}">
+                    {{ token() }}<input type="hidden" name="version" value="{{ step.version }}">
+                    <label>Correct transaction ID<input name="txid" maxlength="66" required></label>
+                    <button>Record correction</button>
+                </form></details>
+            {% endif %}
+        {% endif %}
+    {% elif trade.status == 'matched' %}
+        <h2>Pause transfers · Review needed</h2>
+        <p>There is no valid next step for this record. Request a review before continuing.</p>
+    {% else %}
+        <h2>Trade {{ trade.status|replace('_',' ') }}</h2>
+    {% endif %}
+</section>
+{% endmacro %}

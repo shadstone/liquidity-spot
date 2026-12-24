@@ -11,3 +11,28 @@ html { scroll-padding-top: var(--liquidity-sticky-offset); }
 #p2p-offer-form fieldset { min-width: 0; }
 .trade-amount, [data-maker-policy] dd, #agent-overview dd { overflow-wrap: anywhere; min-width: 0; }
 .trade-amount { font-variant-numeric: tabular-nums; }
+
+/* Shared trade review and provider forms */
+.safety-panel {
+    display: grid;
+    gap: .8rem;
+    padding: clamp(.95rem, 3vw, 1.5rem);
+    border: 1px solid #577378;
+    border-radius: 1rem;
+    background: #101f24;
+    color: #d0dce3;
+    overflow-wrap: anywhere;
+}
+.safety-panel :is(h1,h2,h3,dd) { color: #fff; font-size: 1.15rem; font-weight: 700; }
+.safety-panel :is(dt,p) { font-size: .925rem; line-height: 1.55; }
+.safety-panel form { display: grid; gap: .85rem; }
+.safety-panel a, .safety-panel summary { color: #9be5d2; text-decoration: underline; cursor: pointer; }
+.safety-panel summary { padding: .35rem 0; font-weight: 600; }
+.safety-panel label { display: block; }
+.safety-panel :is(select,textarea,input:not([type=hidden],[type=checkbox],[type=radio])) {
+    display: block; width: 100%; min-width: 0; padding: .65rem; margin-top: .3rem;
+    background: #0a141b; border: 1px solid #70858e; border-radius: .5rem; color: white;
+}
+.safety-panel button { justify-self: start; background: #9be5d2; color: #102129; font-weight: 700; padding: .75rem 1rem; border-radius: .6rem; }
+.safety-panel button.danger { color: #ffe1d1; background: #4d2020; border: 1px solid #f8b191; }
+.safety-panel :focus-visible { outline: 3px solid #ffcf68; outline-offset: 3px; }

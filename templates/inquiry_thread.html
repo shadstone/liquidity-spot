@@ -9,9 +9,11 @@
         <p class="mt-3 break-words text-gfa-grey">Private conversation between {{ conversation.owner_name }} (listing owner) and {{ conversation.inquirer_name }} (interested person).</p>
         <p class="mt-3 rounded-lg border border-yellow-500/30 bg-yellow-950/20 p-4 text-sm leading-relaxed text-yellow-100">This conversation does not reserve the listing, create a trade or swap, lock funds, or establish payment instructions. Other inquirers cannot see it. A suggested price is not a changed listing: publish and review the intended terms before accepting anything.</p>
     </header>
+    {% if listing.kind == 'p2p' %}{% import '_safety.html' as safe with context %}{{ safe.report('inquiry', conversation.id) }}{% endif %}
     <section class="rounded-xl border border-gfa-grey/20 bg-black/30 p-4 sm:p-5" aria-labelledby="inquiry-current-terms">
         <h2 id="inquiry-current-terms" class="font-bold text-white">Current listing · {{ listing.status }}</h2>
         <p class="mt-2 break-words text-sm text-gfa-grey">{{ 'Buy' if listing.side == 'buy' else 'Sell' }} {{ listing.amount_hns }} HNS · {{ listing.price }} {{ listing.payment_asset.symbol }}/HNS · {{ listing.total }} {{ listing.payment_asset.symbol }} total, fees extra · {{ listing.payment_asset.network_label }}</p>
+        {% if listing.escrow %}<p>Escrow {{ listing.escrow.mode }} · simulation only · seller adds {{ listing.escrow.fee }} HNS to deposit {{ listing.escrow.deposit }} HNS. Never send funds.</p>{% endif %}
         <a href="{{ listing.review_url }}" class="mt-3 inline-block rounded-lg border border-gfa-light/40 px-4 py-2 text-sm font-bold text-gfa-light hover:bg-gfa-light/10">Review listing separately →</a>
         <p class="mt-2 text-xs text-gfa-grey">Review does not accept. Any acceptance is a separate, explicit action on the listing page. Availability may have changed.</p>
     </section>

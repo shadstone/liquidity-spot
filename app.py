@@ -33,6 +33,11 @@ def create_app(config_name='default'):
     from routes.agent_docs import agent_docs_bp
     app.register_blueprint(agent_docs_bp)
 
+    from routes.safety import safety_bp
+    from services.trade_safety import safety_token, pilot
+    app.register_blueprint(safety_bp)
+    app.jinja_env.globals.update(safety_token=safety_token, escrow_pilot=pilot)
+
     from routes.inquiries import inquiries_bp
     app.register_blueprint(inquiries_bp)
 
@@ -104,7 +109,7 @@ def create_app(config_name='default'):
         notifications = []
         hellobar_items = []
         fallback_seen = datetime.min
-        final_trade_statuses = {'completed', 'canceled', 'disputed', 'no_show'}
+        final_trade_statuses = {'completed', 'canceled', 'no_show'}
         final_swap_statuses = {'completed', 'refunded', 'canceled', 'disputed'}
         swap_step_labels = {
             'pending_secret': ('Alice', 'generate secret hash'),
@@ -116,7 +121,7 @@ def create_app(config_name='default'):
         p2p_next_steps = {
             'matched': 'confirm the trade plan',
             'payment_sent': 'verify the first transfer',
-            'payment_received': 'send or release the other side',
+            'payment_received': 'check your own wallet and review the room',
             'released': 'verify both sides and complete',
         }
 
@@ -131,7 +136,7 @@ def create_app(config_name='default'):
             reason = None
             if latest_message and latest_message.user_id != user_id and latest_message.created_at > last_seen_at:
                 reason = 'New message'
-            elif trade.updated_at and trade.updated_at > last_seen_at and trade.last_actor_user_id and trade.last_actor_user_id != user_id:
+            elif trade.updated_at and trade.updated_at > last_seen_at and trade.last_actor_user_id != user_id:
                 reason = 'Trade update'
 
             if reason:
@@ -153,7 +158,9 @@ def create_app(config_name='default'):
                 hellobar_items.append({
                     'kind': 'P2P',
                     'label': f'P2P Trade #{trade.id}',
-                    'detail': f'Next: {next_step} | You are the {role_label} and send {send_asset}',
+                    'detail': ('Review in progress · stop transfers' if trade.status == 'disputed'
+                               else 'Simulation only · no funds · review the escrow case' if (trade.terms_snapshot or {}).get('escrow')
+                               else f'Next: {next_step} | You are the {role_label} and send {send_asset}'),
                     'href': url_for('main.p2p_trade_room', trade_id=trade.id),
                     'priority': 1,
                     'user_is_next': False,

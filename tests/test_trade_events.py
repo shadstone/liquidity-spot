@@ -20,7 +20,7 @@ class TradeEventTests(unittest.TestCase):
         self.client = self.app.test_client()
         with self.app.app_context():
             db.create_all()
-            db.session.add_all([User(id=user, username=user) for user in ('alice', 'bob', 'outsider')])
+            db.session.add_all([User(id=user, username=user, tier='team' if user == 'outsider' else 'free') for user in ('alice', 'bob', 'outsider')])
             offer = P2POffer(creator_id='alice', side='sell', amount_hns=1000,
                              price_btc_per_hns='0.000001', status='open')
             db.session.add(offer)
@@ -36,6 +36,8 @@ class TradeEventTests(unittest.TestCase):
     def sign_in(self, user):
         with self.client.session_transaction() as state:
             state['user_id'] = user
+            state['auth_method'] = 'gfavip'
+            state['trade_safety_token'] = 'test-token'
             state['cancel_before_payment_token'] = 'test-token'
 
     def accept(self):
@@ -55,6 +57,21 @@ class TradeEventTests(unittest.TestCase):
             trade.maker_bond_amount = 5
             trade.offer.maker_bond_status = 'locked'
             trade.offer.gems_stake = 5
+            db.session.commit()
+
+    def prepare_final(self, trade_id):
+        with self.app.app_context():
+            trade = db.session.get(P2PTrade, trade_id)
+            trade.flow.first_sender = 'bob'
+            trade.flow.stage = trade.milestone = 'released'
+            trade.flow.version = 5
+            trade.bob_lock_txid, trade.alice_lock_txid = 'a' * 64, 'b' * 64
+            db.session.commit()
+
+    def prepare_review(self, trade_id):
+        with self.app.app_context():
+            trade = db.session.get(P2PTrade, trade_id)
+            trade.status, trade.admin_review_status = 'disputed', 'in_review'
             db.session.commit()
 
     def test_acceptance_journals_both_participants_not_public_bystanders(self):
@@ -103,7 +120,7 @@ class TradeEventTests(unittest.TestCase):
     def test_consecutive_same_actor_messages_each_have_distinct_cursor_and_message_id(self):
         trade_id = self.accept()
         for message in ('PRIVATE message one: address secret', 'PRIVATE message two: bank details'):
-            self.client.post(f'/p2p/trades/{trade_id}/message', data={'message': message})
+            self.client.post(f'/p2p/trades/{trade_id}/message', data={'message': message, 'safety_token': 'test-token'})
         for owner in ('alice', 'bob'):
             events = self.events(owner)
             chat_events = [event for event in events if event['type'] == 'p2p.message_added']
@@ -116,20 +133,25 @@ class TradeEventTests(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(P2PTradeMessage.query.count(), 2)
 
-    def test_update_action_dispute_and_cancel_emit_metadata_only(self):
+    def test_update_and_dispute_are_private_and_block_cancel(self):
         trade_id = self.accept()
         txid = 'ab' * 32
+        self.prepare_final(trade_id)
+        self.sign_in('alice')
         self.client.post(f'/p2p/trades/{trade_id}/update', data={
-            'milestone': 'payment_sent', 'bob_lock_txid': txid, 'latest_note': 'PRIVATE note',
+            'txid': txid, 'safety_token': 'test-token', 'version': '5',
         })
-        self.client.post(f'/p2p/trades/{trade_id}/action', data={'action': 'mark_disputed', 'note': 'PRIVATE dispute details'})
-        self.client.post(f'/p2p/trades/{trade_id}/action', data={'action': 'mark_canceled', 'note': 'PRIVATE reason'})
+        self.client.post(f'/p2p/trades/{trade_id}/action', data={'action': 'mark_disputed',
+            'safety_token': 'test-token', 'note': 'PRIVATE dispute details'})
+        res = self.client.post(f'/p2p/trades/{trade_id}/action', data={'action': 'mark_canceled',
+            'safety_token': 'test-token', 'note': 'PRIVATE reason'})
+        self.assertEqual(res.status_code, 409)
         events = self.events()
         self.assertEqual([event['type'] for event in events], [
-            'p2p.offer_accepted', 'p2p.trade_updated', 'p2p.dispute_opened', 'p2p.trade_canceled',
+            'p2p.offer_accepted', 'p2p.trade_updated', 'p2p.dispute_opened',
         ])
-        self.assertEqual(events[1]['metadata']['milestone'], 'payment_sent')
-        self.assertEqual(events[-1]['metadata']['status'], 'canceled')
+        self.assertEqual(events[1]['metadata']['milestone'], 'released')
+        self.assertEqual(events[-1]['metadata']['status'], 'disputed')
         serialized = json.dumps(events)
         self.assertNotIn('PRIVATE', serialized)
         self.assertNotIn(txid, serialized)
@@ -235,8 +257,9 @@ class TradeEventTests(unittest.TestCase):
             self.assertFalse(any(isinstance(row, P2PTradeMessage) for row in db.session.new))
             lock_calls.append(trade.id)
         with patch('routes.main.lock_trade_message_writes', side_effect=check_before_message):
-            self.client.post(f'/p2p/trades/{trade_id}/message', data={'message': 'first'})
-            self.client.post(f'/p2p/trades/{trade_id}/action', data={'action': 'mark_payment_sent', 'note': 'second'})
+            self.client.post(f'/p2p/trades/{trade_id}/message', data={'message': 'first', 'safety_token': 'test-token'})
+            self.client.post(f'/p2p/trades/{trade_id}/action', data={'action': 'propose', 'first': 'buyer',
+                'safety_token': 'test-token', 'confirmed': 'yes', 'version': '0', 'note': 'second'})
         self.assertEqual(lock_calls, [trade_id, trade_id])
         with self.app.app_context():
             self.assertEqual(P2PTradeMessage.query.count(), 2)
@@ -246,17 +269,14 @@ class TradeEventTests(unittest.TestCase):
         self.sign_in('outsider')
         with self.client.session_transaction() as state:
             state['tier'] = 'team'
-        for status in ('disputed', 'completed', 'canceled'):
-            response = self.client.post(f'/admin/p2p-trades/{trade_id}/resolve', data={
-                'status': status, 'admin_review_status': 'resolved',
-                'admin_notes': 'PRIVATE admin assessment', 'admin_resolution': 'PRIVATE resolution',
-            })
-            self.assertEqual(response.status_code, 302)
+        self.prepare_review(trade_id)
+        response = self.client.post(f'/admin/p2p-trades/{trade_id}/resolve', data={
+            'decision': 'canceled', 'safety_token': 'test-token', 'version': '0', 'reason': 'PRIVATE admin assessment',
+        })
+        self.assertEqual(response.status_code, 302)
         for owner in ('alice', 'bob'):
             events = self.events(owner)[1:]
-            self.assertEqual([event['type'] for event in events], [
-                'p2p.dispute_opened', 'p2p.trade_updated', 'p2p.trade_canceled',
-            ])
+            self.assertEqual([event['type'] for event in events], ['p2p.trade_canceled'])
             self.assertTrue(all(event['actor'] == 'system' and event['actor_user_id'] is None for event in events))
             self.assertNotIn('PRIVATE', json.dumps(events))
             self.assertNotIn('outsider', json.dumps(events))
@@ -273,6 +293,7 @@ class TradeEventTests(unittest.TestCase):
     def test_admin_event_failure_rolls_back_resolution(self):
         trade_id = self.accept()
         before = self.events()
+        self.prepare_review(trade_id)
         self.sign_in('outsider')
         with self.client.session_transaction() as state:
             state['tier'] = 'team'
@@ -282,17 +303,18 @@ class TradeEventTests(unittest.TestCase):
         with patch('routes.admin.emit_trade_event', side_effect=emit_then_fail):
             with self.assertRaisesRegex(RuntimeError, 'admin journal interruption'):
                 self.client.post(f'/admin/p2p-trades/{trade_id}/resolve', data={
-                    'status': 'completed', 'admin_notes': 'PRIVATE',
+                    'decision': 'canceled', 'safety_token': 'test-token', 'version': '0', 'reason': 'PRIVATE',
                 })
         self.assertEqual(self.events(), before)
         with self.app.app_context():
             trade = db.session.get(P2PTrade, trade_id)
-            self.assertEqual(trade.status, 'matched')
+            self.assertEqual(trade.status, 'disputed')
             self.assertIsNone(trade.admin_notes)
 
     def test_completion_journal_failure_never_credits_wallet_even_on_retry(self):
         trade_id = self.accept()
         self.lock_bond(trade_id)
+        self.prepare_final(trade_id)
         before = self.events()
         def emit_then_fail(*args, **kwargs):
             emit_trade_event(*args, **kwargs)
@@ -302,7 +324,7 @@ class TradeEventTests(unittest.TestCase):
             for _ in range(2):
                 with self.assertRaisesRegex(RuntimeError, 'journal preparation failed'):
                     self.client.post(f'/p2p/trades/{trade_id}/action', data={
-                        'action': 'mark_completed', 'note': 'rolled back completion',
+                        'action': 'mark_completed', 'version': '5', 'safety_token': 'test-token', 'confirmed': 'yes', 'note': 'rolled back completion',
                     })
             credit.assert_not_called()
         self.assertEqual(self.events(), before)
@@ -317,6 +339,7 @@ class TradeEventTests(unittest.TestCase):
         trade_id = self.accept()
         self.lock_bond(trade_id)
         before = self.events()
+        self.prepare_review(trade_id)
         self.sign_in('outsider')
         with self.client.session_transaction() as state:
             state['tier'] = 'team'
@@ -329,27 +352,28 @@ class TradeEventTests(unittest.TestCase):
             for _ in range(2):
                 with self.assertRaisesRegex(RuntimeError, 'journal preparation failed'):
                     self.client.post(f'/admin/p2p-trades/{trade_id}/resolve', data={
-                        'status': 'completed', 'bond_action': 'refund_full',
+                        'decision': 'canceled', 'bond_action': 'refund_full', 'safety_token': 'test-token', 'version': '0', 'reason': 'PRIVATE',
                     })
             credit.assert_not_called()
         self.assertEqual(self.events(), before)
         with self.app.app_context():
             trade = db.session.get(P2PTrade, trade_id)
-            self.assertEqual(trade.status, 'matched')
+            self.assertEqual(trade.status, 'disputed')
             self.assertEqual(trade.maker_bond_status, 'locked')
             self.assertEqual(trade.offer.maker_bond_status, 'locked')
 
     def test_completion_prepares_event_before_credit_and_commits_refund(self):
         trade_id = self.accept()
         self.lock_bond(trade_id)
+        self.prepare_final(trade_id)
         def credit_after_journal(*args, **kwargs):
             self.assertEqual(AgentTradeEvent.query.filter_by(trade_id=trade_id).count(), 4)
             event = AgentTradeEvent.query.filter_by(owner_id='alice').order_by(AgentTradeEvent.id.desc()).first()
             self.assertEqual(event.payload, {'status': 'completed', 'milestone': 'completed'})
-            self.assertEqual(db.session.get(P2PTrade, trade_id).maker_bond_status, 'locked')
-            return {'amountCredited': 5}
+            self.assertEqual(db.session.get(P2PTrade, trade_id).maker_bond_status, 'refunding')
+            return dict(amountCredited=5, userId=args[0], success=True, transactionId='test-refund')
         with patch('routes.main.wallet_credit_gems', side_effect=credit_after_journal) as credit:
-            response = self.client.post(f'/p2p/trades/{trade_id}/action', data={'action': 'mark_completed'})
+            response = self.client.post(f'/p2p/trades/{trade_id}/action', data={'action': 'mark_completed', 'version': '5', 'safety_token': 'test-token', 'confirmed': 'yes'})
             self.assertEqual(response.status_code, 302)
             credit.assert_called_once()
         self.assertEqual(self.events()[-1]['metadata']['status'], 'completed')
@@ -361,6 +385,7 @@ class TradeEventTests(unittest.TestCase):
     def test_admin_refund_prepares_system_event_before_credit_and_commits(self):
         trade_id = self.accept()
         self.lock_bond(trade_id)
+        self.prepare_review(trade_id)
         self.sign_in('outsider')
         with self.client.session_transaction() as state:
             state['tier'] = 'team'
@@ -368,12 +393,12 @@ class TradeEventTests(unittest.TestCase):
             self.assertEqual(AgentTradeEvent.query.filter_by(trade_id=trade_id).count(), 4)
             event = AgentTradeEvent.query.filter_by(owner_id='alice').order_by(AgentTradeEvent.id.desc()).first()
             self.assertIsNone(event.actor_user_id)
-            self.assertEqual(event.payload['status'], 'completed')
-            return {'amountCredited': 5}
+            self.assertEqual(event.payload['status'], 'canceled')
+            return dict(amountCredited=5, userId=args[0], success=True, transactionId='test-refund')
         with patch('routes.admin.is_wallet_service_configured', return_value=True), \
              patch('routes.admin.wallet_credit_gems', side_effect=credit_after_journal) as credit:
             response = self.client.post(f'/admin/p2p-trades/{trade_id}/resolve', data={
-                'status': 'completed', 'bond_action': 'refund_full',
+                'decision': 'canceled', 'bond_action': 'refund_full', 'safety_token': 'test-token', 'version': '0', 'reason': 'PRIVATE',
             })
             self.assertEqual(response.status_code, 302)
             credit.assert_called_once()
@@ -383,22 +408,32 @@ class TradeEventTests(unittest.TestCase):
             self.assertEqual(trade.maker_bond_status, 'refunded')
             self.assertEqual(trade.offer.maker_bond_status, 'refunded')
 
-    def test_failed_admin_refund_rolls_back_prepared_event(self):
+    def test_ambiguous_admin_refund_preserves_decision_and_blocks_retry(self):
         trade_id = self.accept()
         self.lock_bond(trade_id)
         before = self.events()
+        self.prepare_review(trade_id)
         self.sign_in('outsider')
         with self.client.session_transaction() as state:
             state['tier'] = 'team'
         with patch('routes.admin.is_wallet_service_configured', return_value=True), \
              patch('routes.admin.wallet_credit_gems', side_effect=GemsServiceError('test unavailable')):
             response = self.client.post(f'/admin/p2p-trades/{trade_id}/resolve', data={
-                'status': 'completed', 'bond_action': 'refund_full',
+                'decision': 'canceled', 'bond_action': 'refund_full', 'safety_token': 'test-token', 'version': '0', 'reason': 'PRIVATE',
             })
             self.assertEqual(response.status_code, 302)
-        self.assertEqual(self.events(), before)
+        self.assertEqual(len(self.events()), len(before) + 1)
         with self.app.app_context():
-            self.assertEqual(db.session.get(P2PTrade, trade_id).status, 'matched')
+            trade = db.session.get(P2PTrade, trade_id)
+            self.assertEqual(trade.status, 'canceled')
+            self.assertEqual(trade.maker_bond_status, 'reconcile')
+        with patch('routes.admin.wallet_credit_gems') as credit:
+            retry = self.client.post(f'/admin/p2p-trades/{trade_id}/resolve', data={
+                'decision': 'canceled', 'bond_action': 'refund_full', 'safety_token': 'test-token',
+                'version': '1', 'reason': 'PRIVATE',
+            })
+            self.assertEqual(retry.status_code, 409)
+            credit.assert_not_called()
 
 
 if __name__ == '__main__':

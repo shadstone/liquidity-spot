@@ -6,7 +6,7 @@
 {% if marketplace_view == 'post' %}
 <section class="mx-auto max-w-2xl rounded-xl border border-gfa-grey/20 bg-black/30 p-5 sm:p-7">
 <h2 class="mb-2 text-2xl font-bold text-white">Post an offer</h2>
-<p class="mb-5 text-sm text-gfa-grey">Manual P2P · no escrow. Set the exact terms you are willing to honor. Posting does not send HNS or payment assets. An optional Gems bond is locked immediately.</p>
+<p class="mb-5 text-sm text-gfa-grey">{{ 'Test marketplace · no real funds.' if escrow_pilot() else 'Manual P2P · no escrow.' }} Set the exact terms you are willing to honor. Posting does not send HNS or payment assets. An optional Gems bond is locked immediately.</p>
 <ol aria-label="Posting steps" class="mb-5 flex flex-wrap gap-3 text-sm text-gfa-grey"><li {{ 'aria-current=step' if not offer_review else '' }}>1. Trade details</li><li>2. Optional settings</li><li {{ 'aria-current=step' if offer_review else '' }}>3. Review and publish</li></ol>
 {% if offer_review %}{% include '_p2p_publish_review.html' %}{% else %}{% include '_p2p_create_offer.html' %}{% endif %}
 </section>
@@ -65,9 +65,9 @@
 
 {% if pagination and pagination.pages > 1 %}
 <nav aria-label="Results pages" class="flex flex-wrap items-center justify-between gap-3 text-gfa-light">
-{% if pagination.has_prev %}<a class="rounded border border-gfa-light/40 px-4 py-3" href="{{ url_for('main.p2p', view=marketplace_view, intent=intent, payment_asset=selected_payment_asset, min_hns=min_hns, max_hns=max_hns, sort=sort, page=pagination.prev_num) }}">← Previous</a>{% endif %}
+{% if pagination.has_prev %}<a class="rounded border border-gfa-light/40 px-4 py-3" href="{{ url_for('main.p2p', view=marketplace_view, intent=intent, payment_asset=selected_payment_asset, min_hns=min_hns, max_hns=max_hns, sort=sort, escrow=escrow_filter or none, page=pagination.prev_num) }}">← Previous</a>{% endif %}
 <span class="text-sm text-gfa-grey">Page {{ pagination.page }} of {{ pagination.pages }}</span>
-{% if pagination.has_next %}<a class="rounded border border-gfa-light/40 px-4 py-3" href="{{ url_for('main.p2p', view=marketplace_view, intent=intent, payment_asset=selected_payment_asset, min_hns=min_hns, max_hns=max_hns, sort=sort, page=pagination.next_num) }}">Next →</a>{% endif %}
+{% if pagination.has_next %}<a class="rounded border border-gfa-light/40 px-4 py-3" href="{{ url_for('main.p2p', view=marketplace_view, intent=intent, payment_asset=selected_payment_asset, min_hns=min_hns, max_hns=max_hns, sort=sort, escrow=escrow_filter or none, page=pagination.next_num) }}">Next →</a>{% endif %}
 </nav>
 {% endif %}
 </div>

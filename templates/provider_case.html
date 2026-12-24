@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import '_safety.html' as safe with context %}
+{% block content %}
+<div class="safety-panel mx-auto max-w-3xl">
+<a href="{{ url_for('main.p2p') }}">← Marketplace</a>
+<h1>Provider assignment #{{ trade.id }}</h1>
+<p>Simulated payment to seller ·  {{ format_decimal(trade.quote_total) }} {{ trade.quote_asset }} on {{ trade.payment_asset.network_label }}.</p>
+{{ safe.quote(escrow, trade.amount_hns) }}
+{{ safe.next_step(trade, step, true, eligible) }}
+{% if eligible and trade.status == 'matched' and trade.flow.stage != 'invited' %}
+<details><summary>Pause case and request independent review</summary>
+<form method="post">{{ safe.token() }}<input type="hidden" name="version" value="{{ trade.flow.version }}">
+    <label>Private reason<textarea name="reason" required minlength="3" maxlength="1000"></textarea></label>
+    <button class="danger" name="action" value="pause_case">Pause case</button>
+</form></details>
+{% endif %}
+<a href="{{ url_for('.cases') }}">All my cases</a>
+</div>
+{% endblock %}

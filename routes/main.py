@@ -22,6 +22,7 @@ from services.payment_assets import (
 )
 from services.trade_events import emit_trade_event, lock_trade_bond_writes, lock_trade_message_writes
 from services.offer_sharing import build_offer_share_text
+from services import trade_safety as safety
 
 main_bp = Blueprint('main', __name__)
 SWAP_STALE_CANCEL_HOURS = 24
@@ -41,7 +42,8 @@ def _before_payment_conditions(model):
             'hns_lock_address', 'hns_lock_script', 'hns_lock_value', 'hns_lock_output_index',
         )]
     else:
-        conditions += [model.status == 'matched', model.milestone == 'matched']
+        conditions += [model.status == 'matched', model.milestone == 'matched',
+                       ~model.flow.has(safety.Settlement.stage.notin_(['plan', 'proposed', 'invited']))]
     conditions += [model.admin_review_status == 'unreviewed']
     return conditions
 
@@ -63,6 +65,10 @@ def cancel_before_payment(id, kind):
     if session['user_id'] not in participants:
         return 'You cannot cancel this trade.', 403
     token = session.get('cancel_before_payment_token', '')
+    if kind == 'p2p':
+        lock_trade_message_writes(record)
+        if not record.flow and (record.terms_snapshot or {}).get('escrow'):
+            return 'Case missing. Request review.', 409
     if not token or not secrets.compare_digest(token, request.form.get('cancel_token', '')):
         return 'Please reload the room before cancelling.', 400
     if request.form.get('confirm_no_payment') != 'yes':
@@ -87,6 +93,7 @@ def cancel_before_payment(id, kind):
     parent = {'trade_id': id} if kind == 'p2p' else {'swap_id': id}
     db.session.add(message_model(**parent, user_id=session['user_id'], message=note))
     if kind == 'p2p':
+        safety.record('step', id, 'cancel_before_payment', note)
         # The conditional update bypassed the identity map; journal committed state.
         db.session.refresh(record)
         emit_trade_event(record, 'p2p.trade_canceled', session['user_id'])
@@ -139,18 +146,6 @@ def _gems_allowed_or_flash(gems_stake):
         flash('GFAVIP login is only required when you choose to use Gems. Remove the Gems bond or sign in with GFAVIP.', 'warning')
         return False
     return True
-
-
-def _build_gems_metadata(trade, operation_type, extra=None):
-    metadata = {
-        'service': 'liquidity-spot',
-        'trade_id': trade.id,
-        'offer_id': trade.offer_id,
-        'operation_type': operation_type,
-    }
-    if extra:
-        metadata.update(extra)
-    return metadata
 
 
 def _is_hex(value, expected_length=None):
@@ -494,34 +489,6 @@ def _watch_available(leg):
     return False
 
 
-def _refund_maker_bond(trade, reason, resolution='refunded'):
-    if trade.maker_bond_status != 'locked' or trade.maker_bond_amount <= 0:
-        return False, 'No locked maker bond to refund.'
-
-    try:
-        wallet_credit_gems(
-            trade.creator_id,
-            trade.maker_bond_amount,
-            reason,
-            metadata=_build_gems_metadata(trade, 'maker_bond_refund', {
-                'bond_resolution': resolution
-            })
-        )
-    except GemsServiceError as exc:
-        trade.maker_bond_error = str(exc)
-        return False, str(exc)
-
-    trade.maker_bond_status = 'refunded'
-    trade.maker_bond_released_at = datetime.utcnow()
-    trade.maker_bond_resolution = resolution
-    trade.maker_bond_error = None
-    trade.offer.maker_bond_status = 'refunded'
-    trade.offer.maker_bond_released_at = trade.maker_bond_released_at
-    trade.offer.maker_bond_resolution = resolution
-    trade.offer.maker_bond_error = None
-    return True, None
-
-
 def _p2p_trade_parties(trade):
     if trade.side == 'sell':
         alice_user = trade.creator
@@ -537,128 +504,18 @@ def _p2p_counterparty(trade, user_id):
 
 
 def _p2p_room_guide(trade, user_id):
-    """Return plain-language, milestone-specific guidance for a P2P room."""
-    alice_user, bob_user = _p2p_trade_parties(trade)
-    is_alice = user_id == alice_user.id
-    quote_asset = trade.quote_asset
-
-    milestone_guidance = {
-        'matched': {
-            'progress_index': 0,
-            'eyebrow': 'Start here',
-            'title': 'Confirm the trade plan together',
-            'description': (
-                'Use the chat to confirm both wallet addresses, the exact '
-                f'{quote_asset} total on {trade.payment_asset["network_label"]}, who will send first, '
-                'and how many confirmations you will wait for. For tokens, verify the '
-                'contract below as well as the network. This room is not escrow or an atomic swap.'
-            ),
-            'action': 'mark_payment_sent',
-            'action_label': 'Record first payment / lock sent',
-            'action_help': 'Use only after one party has actually sent the first transfer or lock.',
-            'confirmation': 'Has the first payment or lock really been sent? This updates the shared room for both parties.',
-        },
-        'payment_sent': {
-            'progress_index': 1,
-            'eyebrow': 'Next shared step',
-            'title': 'Verify the first transfer',
-            'description': (
-                'The receiving party should verify the network, token contract where applicable, '
-                'address, amount, TXID, and agreed '
-                'confirmations. Ask in chat if anything does not match.'
-            ),
-            'action': 'mark_payment_received',
-            'action_label': 'Confirm first payment / lock',
-            'action_help': 'Use only after the receiving party has independently verified it.',
-            'confirmation': 'Has the receiving party verified the first transfer or lock? This updates the shared room for both parties.',
-        },
-        'payment_received': {
-            'progress_index': 2,
-            'eyebrow': 'Next shared step',
-            'title': 'Send or release the other side',
-            'description': (
-                f'The party who still owes HNS or {quote_asset} should now complete their agreed transfer. '
-                'Post its TXID or confirmation in the chat.'
-            ),
-            'action': 'mark_released',
-            'action_label': 'Record other side released',
-            'action_help': 'Use only after the second transfer has actually been sent or claimed.',
-            'confirmation': 'Has the other side of the trade really been sent or claimed? This updates the shared room for both parties.',
-        },
-        'released': {
-            'progress_index': 3,
-            'eyebrow': 'Final check',
-            'title': 'Verify both sides are settled',
-            'description': (
-                f'Both parties should verify that the expected HNS and {quote_asset} arrived. Once there '
-                'is nothing left to send or resolve, close the room as complete.'
-            ),
-            'action': 'mark_completed',
-            'action_label': 'Mark trade complete',
-            'action_help': 'This closes the trade and opens counterparty feedback.',
-            'confirmation': 'Are both parties fully settled, with nothing left to send or resolve?',
-        },
-        'completed': {
-            'progress_index': 4,
-            'eyebrow': 'Trade finished',
-            'title': 'This trade is complete',
-            'description': 'Both sides were recorded as settled. You can leave feedback and download the room record.',
-            'action': None,
-            'action_label': None,
-            'action_help': None,
-            'confirmation': None,
-        },
-    }
-
-    guide = milestone_guidance.get(trade.milestone, milestone_guidance['matched']).copy()
-    guide.update({
-        'role_name': 'HNS seller' if is_alice else 'HNS buyer',
-        'role_code': 'Alice' if is_alice else 'Bob',
-        'counterparty_role_name': 'HNS buyer' if is_alice else 'HNS seller',
-        'counterparty_role_code': 'Bob' if is_alice else 'Alice',
-        'you_send_asset': 'HNS' if is_alice else quote_asset,
-        'you_receive_asset': quote_asset if is_alice else 'HNS',
-    })
-
-    status_overrides = {
-        'completed': (
-            'Trade finished',
-            'This trade is complete',
-            'Both sides were recorded as settled. You can leave feedback and download the room record.',
-        ),
-        'disputed': (
-            'Room status',
-            'Dispute open',
-            'This room is under review. Keep all relevant facts and TXIDs in the chat record.',
-        ),
-        'canceled': (
-            'Room closed',
-            'Trade canceled',
-            'No further trade steps are available. Download the record if you need it.',
-        ),
-        'no_show': (
-            'Room closed',
-            'Trade closed as a no-show',
-            'No further trade steps are available. The room remains as a record.',
-        ),
-    }
-    if trade.status in status_overrides:
-        guide['eyebrow'], guide['title'], guide['description'] = status_overrides[trade.status]
-        if trade.status == 'completed':
-            guide['progress_index'] = 4
-        guide['action'] = None
-        guide['action_label'] = None
-        guide['action_help'] = None
-        guide['confirmation'] = None
-
-    return guide
+    seller = safety.parties(trade)[0] == user_id
+    return dict(role_name='HNS seller' if seller else 'HNS buyer',
+                role_code='Alice' if seller else 'Bob',
+                you_send_asset='HNS' if seller else trade.quote_asset,
+                you_receive_asset=trade.quote_asset if seller else 'HNS')
 
 
 def _p2p_feedback_stats(user_id):
     feedback = P2PTradeFeedback.query.filter_by(reviewee_id=user_id).all()
     completed_trades = P2PTrade.query.filter(
         ((P2PTrade.creator_id == user_id) | (P2PTrade.counterparty_id == user_id)) &
-        (P2PTrade.status == 'completed')
+        (P2PTrade.status == 'completed') & ~P2PTrade.flow.has(safety.Settlement.provider_id.isnot(None))
     ).count()
 
     if not feedback:
@@ -710,7 +567,7 @@ def _build_p2p_trade_receipt_text(trade, requested_by=None):
         f'Chain ID: {asset.get("chain_id") or "Not applicable"}',
         f'Token contract: {asset.get("contract") or "Native asset; no token contract"}',
         f'Payment method: {trade.payment_method}',
-        'Settlement: manual P2P, not escrow, an atomic swap, or a bridge.',
+        'Settlement: ' + safety.describe(trade),
         'Fees: sender pays network fees separately; recipient receives the agreed total.',
         'Payment total rounding: nearest atomic unit of the payment asset, ties up.',
         f'Gems bond: {trade.maker_bond_amount or 0}',
@@ -727,8 +584,7 @@ def _build_p2p_trade_receipt_text(trade, requested_by=None):
         f'Admin resolution: {trade.admin_resolution or "Pending"}',
     ]
 
-    if trade.admin_notes:
-        lines.append(f'Admin notes: {trade.admin_notes}')
+    lines.extend(safety.receipt_entries(trade))
 
     lines.extend([
         '',
@@ -986,7 +842,9 @@ def _build_p2p_trade_receipt_pdf(trade, requested_by=None):
     if trade.payment_asset.get('chain_id'):
         paragraph(f'Chain ID: {trade.payment_asset["chain_id"]}', 96, 9)
     paragraph(f'Token contract: {trade.payment_asset.get("contract") or "Native asset; no token contract"}', 96, 9)
-    paragraph('Manual P2P settlement: not escrow, an atomic swap, or a bridge.', 96, 9)
+    paragraph(safety.describe(trade), 96, 9)
+    for entry in safety.receipt_entries(trade):
+        paragraph(entry, 96, 9)
     paragraph('Sender pays network fees separately. Total rounded to the nearest atomic unit, ties up.', 96, 9)
     y -= 12
     key_value(52, 'Created', created_at)
@@ -1008,10 +866,7 @@ def _build_p2p_trade_receipt_pdf(trade, requested_by=None):
     heading('Review State')
     key_value(52, 'Admin review', trade.admin_review_status)
     key_value(220, 'Admin resolution', trade.admin_resolution or 'Pending')
-    if trade.admin_notes:
-        y -= 44
-        paragraph(f'Admin notes: {trade.admin_notes}', 96, 9, '#374151')
-    y -= 34
+    y -= 38
 
     if trade.offer.notes:
         ensure_space(80)
@@ -1113,9 +968,10 @@ def api_liquidity_channel():
     version = request.args.get('version', '1')
     if version not in ('1', '2'):
         return jsonify({'error': 'Unsupported channel API version. Use version=1 or version=2.'}), 400
-    p2p_query = P2POffer.query.filter(P2POffer.available_clause())
+    p2p_query = P2POffer.query.filter(P2POffer.available_clause(), safety.listing_clause())
     # Released Bob clients label every v1 row BTC. New pairs require explicit opt-in.
     if version == '1':
+        p2p_query = p2p_query.filter(P2POffer.escrow_policy.is_(None))
         p2p_query = p2p_query.filter(
             (P2POffer.payment_asset_id == 'btc-bitcoin') | P2POffer.payment_asset_id.is_(None)
         )
@@ -1164,7 +1020,8 @@ def api_liquidity_channel():
                     'total_quote': format_decimal(offer.quote_total),
                     'chain_id': offer.payment_asset.get('chain_id'),
                     'token_contract': offer.payment_asset.get('contract'),
-                    'settlement': 'manual-p2p',
+                    'settlement': 'manual-p2p' if not offer.escrow_policy else 'escrow-simulation-' + offer.escrow_policy['mode'],
+                    **({'escrow': safety.public_terms(offer.escrow_policy)} if offer.escrow_policy else {}),
                     'gems_stake': offer.gems_stake or 0,
                     'payment_method': offer.payment_method,
                     'notes': offer.notes,
@@ -1242,6 +1099,13 @@ def p2p():
     query = P2POffer.query.filter(available) if view != 'past' else P2POffer.query.filter(
         (P2POffer.status.in_(['matched', 'canceled'])) |
         ((P2POffer.status == 'open') & ~available))
+    escrow_filter = request.args.get('escrow', '')
+    if view == 'available':
+        query = query.filter(safety.listing_clause())
+    if escrow_filter == 'available' and safety.pilot() and view == 'available':
+        query = query.filter(P2POffer.escrow_policy.isnot(None))
+    elif escrow_filter:
+        return 'Unknown escrow filter.', 400
     # The visitor's intention is the opposite of the maker's side.
     if intent != 'all':
         query = query.filter_by(side='sell' if intent == 'buy' else 'buy')
@@ -1291,8 +1155,10 @@ def p2p():
         current_price=current_price,
         selected_payment_asset=selected_payment_asset,
         marketplace_view=view, intent=intent, pagination=pagination,
+        escrow_filter=escrow_filter, providers=safety.providers() if view == 'post' else [],
+        maker_checks=safety.maker_checks(offers),
         sort=sort, sort_notice=sort_notice, min_hns=min_hns, max_hns=max_hns, filter_error=filter_error,
-        available_count=P2POffer.query.filter(available).count(),
+        available_count=P2POffer.query.filter(available, safety.listing_clause()).count(),
     ))
     response.headers['Cache-Control'] = 'no-store, private'
     if filter_error:
@@ -1310,13 +1176,15 @@ def p2p_offer_details(offer_id):
         'p2p_offer.html',
         offer=offer,
         offer_context=_p2p_offer_context(offer),
+        maker_checks=safety.maker_checks([offer]),
+        escrow_available=bool(safety.provider_for(offer.escrow_policy)),
         trade=trade,
         is_creator=session.get('user_id') == offer.creator_id,
         is_participant=bool(
             trade and session.get('user_id') in [trade.creator_id, trade.counterparty_id]
         ),
         share_url=share_url,
-        share_text=build_offer_share_text(offer, share_url),
+        share_text=build_offer_share_text(offer, share_url) if not offer.escrow_policy or safety.provider_for(offer.escrow_policy) else None,
         inquiry_listing=listing_inquiry_context('p2p', offer, session.get('user_id')),
         availability_token=session.setdefault('offer_availability_token', secrets.token_hex(32))
             if session.get('user_id') == offer.creator_id else None,
@@ -1329,7 +1197,7 @@ def p2p_offer_details(offer_id):
 @main_bp.route('/maker-mode')
 def maker_mode():
     current_price = _current_hns_btc_price()
-    open_p2p_offers = P2POffer.query.filter(P2POffer.available_clause()).count()
+    open_p2p_offers = P2POffer.query.filter(P2POffer.available_clause(), safety.listing_clause()).count()
     open_atomic_orders = Order.query.filter_by(status='open').count()
     active_p2p_trades = P2PTrade.query.filter(
         P2PTrade.status.notin_(['completed', 'canceled', 'disputed', 'no_show'])
@@ -1358,6 +1226,8 @@ def confirm_p2p_offer_availability(offer_id):
     token = session.get('offer_availability_token', '')
     if not token or not secrets.compare_digest(token.encode(), request.form.get('csrf_token', '').encode()):
         return 'Reload the offer before confirming availability.', 400
+    if offer.escrow_policy and not safety.provider_for(offer.escrow_policy):
+        return 'Provider unavailable. Cancel this listing and review new terms.', 409
     if request.form.get('confirm_available') != 'yes':
         return 'Confirm that you still intend to honor these exact terms.', 400
     now = datetime.utcnow()
@@ -1384,8 +1254,8 @@ def _render_p2p_post(values, review=None, status=200):
         'p2p.html', offers=[], my_trades=[], pagination=None,
         marketplace_view='post', intent='all', selected_payment_asset='',
         current_price=Decimal(str(_current_hns_btc_price())),
-        available_count=P2POffer.query.filter(P2POffer.available_clause()).count(),
-        form_values=values, offer_review=review, form_error=status >= 400,
+        available_count=P2POffer.query.filter(P2POffer.available_clause(), safety.listing_clause()).count(),
+        form_values=values, offer_review=review, form_error=status >= 400, providers=safety.providers(),
     ), status))
     response.headers['Cache-Control'] = 'no-store, private'
     return response
@@ -1396,7 +1266,7 @@ def create_p2p_offer():
     from services.listing_inquiries import new_listing_chat_choice
     fields = ('side', 'amount_hns', 'price', 'payment_asset', 'expiry',
               'gems_stake', 'payment_method', 'notes',
-              'inquiry_setting_present', 'allow_pretrade_chat')
+              'inquiry_setting_present', 'allow_pretrade_chat', 'escrow_mode', 'provider')
     values = {key: request.form[key] for key in fields if key in request.form}
     action = request.form.get('_form_action', 'publish')
     if action == 'edit':
@@ -1437,9 +1307,17 @@ def create_p2p_offer():
         flash('Gems bond must be a non-negative whole number.', 'error')
         return _render_p2p_post(values, status=400)
 
+    policy = safety.offer_policy(values, amount_value, payment_asset_id)
+    if policy and gems_stake:
+        return 'Simulated escrow listings cannot use wallet bonds.', 400
+    publication_key = None
+    if action == 'publish' and (policy or gems_stake or request.form.get('review_key')):
+        safety.require_token()
+        publication_key = safety.verify_review(values, policy)
     if action == 'review':
         asset = get_payment_asset(payment_asset_id)
-        review = dict(amount=format_decimal(amount_value), total=format_decimal(_total),
+        review = dict(policy=policy, review_key=safety.review_key(values, policy) if policy or gems_stake else None,
+                      amount=format_decimal(amount_value), total=format_decimal(_total),
                       price=format_decimal(price_value), asset=asset, side=side,
                       gems=gems_stake, payment_method=payment_method,
                       expiry=request.form.get('expiry', 'never'),
@@ -1453,6 +1331,8 @@ def create_p2p_offer():
         flash('Could not start a guest session. Please try again.', 'error')
         return _render_p2p_post(values, status=400)
 
+    if policy and not safety.provider_for(policy, lock=True):
+        return 'Provider approval changed. Review the terms again.', 409
     if not _gems_allowed_or_flash(gems_stake):
         return _render_p2p_post(values, status=400)
 
@@ -1467,7 +1347,7 @@ def create_p2p_offer():
             creator_id=user.id,
             side=side,
             amount_hns=amount_value,
-            amount_hns_exact=format_decimal(amount_value),
+            escrow_policy=policy, amount_hns_exact=format_decimal(amount_value),
             payment_asset_id=payment_asset_id,
             price_quote_per_hns=format_decimal(price_value),
             # Preserve the legacy NOT NULL column; non-BTC consumers must use quote_price.
@@ -1482,11 +1362,16 @@ def create_p2p_offer():
             expires_at=expires_at,
         )
         db.session.add(offer)
+        if publication_key:
+            # Reserve this signed submission before any wallet side effect.
+            db.session.flush()
+            db.session.add(safety.Record(kind='offer', target_id=offer.id, actor=user.id, action='publish',
+                                         detail='Reviewed submission', publication_key=publication_key))
         db.session.commit()
 
         if gems_stake and gems_stake > 0:
             try:
-                wallet_deduct_gems(
+                result = wallet_deduct_gems(
                     user.id,
                     gems_stake,
                     f'Liquidity.spot maker bond locked for P2P offer #{offer.id}',
@@ -1496,20 +1381,19 @@ def create_p2p_offer():
                         'operation_type': 'maker_bond_lock',
                     },
                 )
-            except GemsServiceError as exc:
+                safety.confirm_bond_result(result, user.id, gems_stake, debit=True)
+            except GemsServiceError:
                 offer.status = 'bond_failed'
                 offer.maker_bond_status = 'failed'
-                offer.maker_bond_error = str(exc)
+                offer.maker_bond_error = 'Debit unconfirmed. Check the wallet ledger before retrying.'
                 db.session.commit()
                 flash({
-                    'title': 'Your Gems bond could not be locked',
+                    'title': 'Your Gems bond could not be confirmed',
                     'detail': (
-                        f'Offer #{offer.id} was not posted. You need {gems_stake} Gems '
-                        'available in GFAVIP before creating this bonded offer.'
+                        f'Offer #{offer.id} was not posted. Your {gems_stake} Gems debit may still have gone through.'
                     ),
                     'tips': [
-                        'Add Gems in GFAVIP, then post the offer again.',
-                        'Choose a smaller bond that your available balance can cover.',
+                        'Do not retry until you check your GFAVIP ledger and resolve any unconfirmed debit with a reviewer.',
                         'Enter 0 to post a normal P2P offer without a Gems bond.',
                     ],
                 }, 'gems_error')
@@ -1539,27 +1423,12 @@ def create_p2p_offer():
     except SQLAlchemyError:
         db.session.rollback()
         current_app.logger.exception('Error creating P2P offer')
-        refund_failed = False
-        if bond_locked and offer:
-            try:
-                wallet_credit_gems(
-                    user.id,
-                    gems_stake,
-                    f'Liquidity.spot refund after offer #{offer.id} could not be published',
-                    metadata={
-                        'service': 'liquidity-spot',
-                        'offer_id': offer.id,
-                        'operation_type': 'maker_bond_refund_publish_failure',
-                    },
-                )
-            except GemsServiceError:
-                refund_failed = True
-                current_app.logger.exception('Could not compensate maker bond after offer publish failure')
-
-        if refund_failed:
-            flash('The offer was not published, and its Gems refund needs administrator attention.', 'error')
+        # On an ambiguous commit the offer might already be live or matched.
+        # A blind compensating credit could refund a bond still backing a trade.
+        if bond_locked:
+            flash('The wallet accepted the bond but publication is uncertain. Do not retry. Request ledger review.', 'error')
         else:
-            flash('Error creating P2P offer. Please check the details and try again.', 'error')
+            flash('Offer publication is uncertain. Check your listings before retrying.', 'error')
 
     return _render_p2p_post(values, status=400)
 
@@ -1604,7 +1473,11 @@ def accept_p2p_offer(offer_id):
             }, 'gems_error')
             return redirect(url_for('main.p2p'))
 
+    escrow = safety.acceptance(offer, user.id)
     terms_snapshot = make_terms_snapshot(offer)
+    if escrow:
+        terms_snapshot.update(escrow=escrow, settlement='Community escrow simulation only')
+
     # Claim availability in the database, so simultaneous takers cannot create two rooms.
     claim_query = P2POffer.query.filter_by(id=offer.id).filter(P2POffer.available_clause())
     if offer.gems_stake and offer.gems_stake > 0:
@@ -1632,6 +1505,10 @@ def accept_p2p_offer(offer_id):
 
     db.session.add(trade)
     db.session.flush()
+    db.session.add(safety.Settlement(trade_id=trade.id, stage='invited' if escrow else 'plan',
+                                    provider_id=escrow['provider_id'] if escrow else None, version=0))
+    if escrow:
+        safety.record('step', trade.id, 'case_requested', 'Both traders selected the published escrow terms.')
 
     db.session.add(P2PTradeParticipantState(
         trade_id=trade.id,
@@ -1687,6 +1564,9 @@ def p2p_trade_room(trade_id):
         bob_user=bob_user,
         current_role=current_role,
         room_guide=_p2p_room_guide(trade, session['user_id']),
+        step=safety.current_step(trade, session['user_id']),
+        history=safety.history('step', trade.id),
+        escrow=(trade.terms_snapshot or {}).get('escrow'),
         **_cancel_before_payment_context(trade),
         my_feedback=my_feedback,
         trade_feedback=trade_feedback,
@@ -1704,7 +1584,9 @@ def submit_p2p_trade_feedback(trade_id):
         flash('You do not have permission to rate this trade.', 'error')
         return redirect(url_for('main.p2p'))
 
-    if trade.status != 'completed':
+    lock_trade_message_writes(trade)
+    safety.require_token()
+    if trade.status != 'completed' or trade.admin_review_status == 'in_review' or (trade.flow and trade.flow.provider_id):
         flash('Feedback opens after the trade is marked complete.', 'warning')
         return redirect(url_for('main.p2p_trade_room', trade_id=trade.id))
 
@@ -1791,47 +1673,16 @@ def update_p2p_trade(trade_id):
         flash('You do not have permission to update this trade.', 'error')
         return redirect(url_for('main.p2p'))
 
-    if trade.status == 'canceled':
-        return 'This trade is canceled. Start a new trade instead of reopening it.', 409
-
-    milestone = request.form.get('milestone')
-    status = request.form.get('status')
-    alice_lock_txid = request.form.get('alice_lock_txid')
-    bob_lock_txid = request.form.get('bob_lock_txid')
-    latest_note = request.form.get('latest_note')
-
-    alice_lock_txid = (alice_lock_txid or '').strip()
-    bob_lock_txid = (bob_lock_txid or '').strip()
-    if alice_lock_txid and not re.fullmatch(r'[0-9a-fA-F]{64}', alice_lock_txid):
-        flash('Enter the HNS transaction ID as 64 hexadecimal characters. Nothing was saved.', 'error')
-        return redirect(url_for('main.p2p_trade_room', trade_id=trade.id))
-    if bob_lock_txid:
-        pattern = r'0x[0-9a-fA-F]{64}' if trade.payment_asset.get('chain_id') else r'[0-9a-fA-F]{64}'
-        if not re.fullmatch(pattern, bob_lock_txid):
-            expected = '0x followed by 64 hexadecimal characters' if trade.payment_asset.get('chain_id') else '64 hexadecimal characters'
-            flash(f'Enter the {trade.quote_asset} transaction ID as {expected}. Nothing was saved.', 'error')
-            return redirect(url_for('main.p2p_trade_room', trade_id=trade.id))
-
-    if milestone:
-        trade.milestone = milestone
-    if status:
-        trade.status = status
-    if alice_lock_txid:
-        trade.alice_lock_txid = alice_lock_txid
-    if bob_lock_txid:
-        trade.bob_lock_txid = bob_lock_txid
-    if latest_note:
-        trade.latest_note = latest_note
-
+    lock_trade_message_writes(trade)
+    if trade.status != 'matched':
+        return 'The room is closed or paused.', 409
+    safety.require_token()
+    safety.correct_transfer(trade, session['user_id'])
     trade.last_actor_user_id = session['user_id']
-
-    event_kind = 'p2p.dispute_opened' if trade.status == 'disputed' else (
-        'p2p.trade_canceled' if trade.status == 'canceled' else 'p2p.trade_updated'
-    )
-    emit_trade_event(trade, event_kind, session['user_id'])
+    emit_trade_event(trade, 'p2p.trade_updated', session['user_id'])
     db.session.commit()
-    flash('P2P trade updated.', 'success')
     return redirect(url_for('main.p2p_trade_room', trade_id=trade.id))
+
 
 @main_bp.route('/p2p/trades/<int:trade_id>/message', methods=['POST'])
 @login_required
@@ -1848,6 +1699,9 @@ def add_p2p_trade_message(trade_id):
         return redirect(url_for('main.p2p_trade_room', trade_id=trade.id))
 
     lock_trade_message_writes(trade)
+    if trade.status not in ('matched', 'disputed'):
+        return 'This trade is closed.', 409
+    safety.require_token()
     message_record = P2PTradeMessage(
         trade_id=trade.id,
         user_id=session['user_id'],
@@ -1871,70 +1725,36 @@ def p2p_trade_action(trade_id):
         flash('You do not have permission to update this trade.', 'error')
         return redirect(url_for('main.p2p'))
 
-    # Action notes share the forward message cursor with ordinary room chat.
-    # Refresh under the writer lock before checking or changing room state.
-    lock_trade_message_writes(trade)
-    if trade.status == 'canceled':
-        return 'This trade is canceled. Start a new trade instead of reopening it.', 409
-
     action = request.form.get('action')
+    actor = session['user_id']
+    lock_trade_message_writes(trade)
+    if trade.status != 'matched':
+        return 'This room is paused or closed. Report a concern for follow-up.', 409
+    safety.require_token()
     note = (request.form.get('note') or '').strip()
-
-    action_map = {
-        'mark_payment_sent': ('matched', 'payment_sent', 'Payment or lock has been sent.'),
-        'mark_payment_received': ('matched', 'payment_received', 'Payment or lock has been confirmed.'),
-        'mark_released': ('matched', 'released', 'Funds released or claim step completed.'),
-        'mark_completed': ('completed', 'completed', 'Trade marked completed by a participant.'),
-        'mark_disputed': ('disputed', trade.milestone, 'Trade was marked disputed by a participant.'),
-        'mark_no_show': ('no_show', trade.milestone, 'Counterparty was marked as no-show.'),
-        'mark_canceled': ('canceled', trade.milestone, 'Trade was canceled by a participant.')
-    }
-
-    if action not in action_map:
-        flash('Unknown P2P action.', 'error')
-        return redirect(url_for('main.p2p_trade_room', trade_id=trade.id))
-
-    if action == 'mark_completed':
-        # A refund changes both trade and offer. Take all row locks before the
-        # journal's owner locks, and before an irreversible wallet credit.
-        lock_trade_bond_writes(trade)
-
-    status, milestone, default_note = action_map[action]
-    trade.status = status
-    trade.milestone = milestone
-    trade.latest_note = note or default_note
-    trade.last_actor_user_id = session['user_id']
-
-    if status in ['disputed', 'no_show', 'canceled']:
-        trade.admin_review_status = 'in_review'
-
-    if note:
-        db.session.add(P2PTradeMessage(
-            trade_id=trade.id,
-            user_id=session['user_id'],
-            message=f'[{action}] {note}'
-        ))
-
-    event_kind = 'p2p.dispute_opened' if status == 'disputed' else (
-        'p2p.trade_canceled' if status == 'canceled' else 'p2p.trade_updated'
-    )
-    # Journal validation, locking and inserts must succeed before wallet credit.
-    emit_trade_event(trade, event_kind, session['user_id'])
-
-    if action == 'mark_completed':
-        refunded, refund_error = _refund_maker_bond(
-            trade,
-            reason=f'Liquidity.spot maker bond refund for completed P2P trade #{trade.id}'
-        )
-        if refunded:
-            flash('Maker Gems bond refunded on completion.', 'success')
-        elif trade.maker_bond_amount > 0 and trade.maker_bond_status == 'locked':
-            flash(f'Trade completed, but maker bond refund still needs attention: {refund_error}', 'error')
-        flash('Trade completed. You can now leave counterparty feedback in the trade room.', 'success')
-
-    db.session.commit()
-    flash('Trade action recorded.', 'success')
+    if len(note) > 1000 or '\x00' in note:
+        return 'Keep the note under 1,000 characters.', 400
+    if action == 'mark_disputed':
+        if len(note) < 3:
+            return 'Please include a reason.', 400
+        safety.hold(trade, note)
+    else:
+        if action == 'mark_completed':
+            lock_trade_bond_writes(trade)
+        safety.progress(trade, actor, action)
+        if note:
+            db.session.add(P2PTradeMessage(trade_id=trade.id, user_id=actor, message=note))
+    trade.last_actor_user_id = actor
+    emit_trade_event(trade, 'p2p.dispute_opened' if action == 'mark_disputed' else 'p2p.trade_updated', actor)
+    if trade.status == 'completed' and (trade.maker_bond_amount or trade.maker_bond_status == 'locked'
+                                        or trade.offer.maker_bond_status == 'locked'):
+        if (trade.terms_snapshot or {}).get('escrow'):
+            return 'Simulation cannot refund a wallet bond.', 409
+        safety.refund(trade, wallet_credit_gems)
+    else:
+        db.session.commit()
     return redirect(url_for('main.p2p_trade_room', trade_id=trade.id))
+
 
 @main_bp.route('/p2p/offers/<int:offer_id>/cancel', methods=['POST'])
 @login_required
@@ -1945,11 +1765,12 @@ def cancel_p2p_offer(offer_id):
         flash('You can only cancel your own P2P offers.', 'error')
         return redirect(url_for('main.p2p'))
 
-    if offer.status != 'open':
+    if offer.status not in ('open', 'suspended'):
         flash('This P2P offer can no longer be canceled.', 'error')
         return redirect(url_for('main.p2p'))
 
     has_locked_bond = offer.maker_bond_status == 'locked' and offer.gems_stake > 0
+    safety.require_token()
     if has_locked_bond:
         if not is_wallet_service_configured():
             flash('The offer is still open because its Gems bond cannot be refunded while the wallet service is unavailable.', 'error')
@@ -1959,7 +1780,7 @@ def cancel_p2p_offer(offer_id):
     # A losing cancellation must never refund a bond already assigned to a trade.
     changed = P2POffer.query.filter(
         P2POffer.id == offer.id,
-        P2POffer.status == 'open',
+        P2POffer.status == offer.status,
         P2POffer.maker_bond_status == offer.maker_bond_status,
         P2POffer.gems_stake == offer.gems_stake,
     ).update({'status': 'canceling' if has_locked_bond else 'canceled'}, synchronize_session=False)
@@ -1971,7 +1792,7 @@ def cancel_p2p_offer(offer_id):
     if has_locked_bond:
         db.session.commit()
         try:
-            wallet_credit_gems(
+            result = wallet_credit_gems(
                 offer.creator_id,
                 offer.gems_stake,
                 f'Liquidity.spot maker bond refund for canceled P2P offer #{offer.id}',
@@ -1981,9 +1802,11 @@ def cancel_p2p_offer(offer_id):
                     'operation_type': 'maker_bond_refund_canceled_offer',
                 },
             )
-        except GemsServiceError as exc:
+            safety.confirm_bond_result(result, offer.creator_id, offer.gems_stake)
+        except GemsServiceError:
             offer.status = 'refund_failed'
-            offer.maker_bond_error = str(exc)
+            offer.maker_bond_status = 'reconcile'
+            offer.maker_bond_error = 'Check wallet ledger before any further action.'
             db.session.commit()
             flash('The offer is closed, but its Gems refund needs administrator attention.', 'error')
             return redirect(url_for('main.p2p_offer_details', offer_id=offer.id))
@@ -2022,12 +1845,13 @@ def dashboard():
     feedback_by_trade_id = {item.trade_id: item for item in my_feedback}
 
     active_swaps = [swap for swap in my_swaps if swap.status not in ['completed', 'canceled', 'refunded']]
-    final_p2p_statuses = {'completed', 'canceled', 'disputed', 'no_show'}
+    final_p2p_statuses = {'completed', 'canceled', 'no_show'}
     active_p2p_trades = [trade for trade in my_p2p_trades if trade.status not in final_p2p_statuses]
     historical_p2p_trades = [trade for trade in my_p2p_trades if trade.status in final_p2p_statuses]
     feedback_needed_trades = [
         trade for trade in historical_p2p_trades
-        if trade.status == 'completed' and trade.id not in feedback_by_trade_id
+        if trade.status == 'completed' and not (trade.terms_snapshot or {}).get('escrow')
+        and trade.admin_review_status != 'in_review' and trade.id not in feedback_by_trade_id
     ]
     historical_swaps = [swap for swap in my_swaps if swap.status in ['completed', 'canceled', 'refunded', 'disputed']]
 

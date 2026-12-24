@@ -15,6 +15,7 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from services.trade_safety import agent_terms, listing_clause
 from models import db, User, P2POffer, P2PTrade, P2PTradeMessage
 from routes.auth import login_required
 from services.agent_workspace import (
@@ -744,7 +745,7 @@ def api_offers():
     if side is not None and side not in ('buy', 'sell'):
         raise WorkspaceError('Offer side must be buy or sell.')
     query = P2POffer.query.filter(P2POffer.id > after)
-    query = query.filter(P2POffer.available_clause()) if scope == 'book' else query.filter_by(creator_id=connection.owner_id)
+    query = query.filter(P2POffer.available_clause(), listing_clause()) if scope == 'book' else query.filter_by(creator_id=connection.owner_id)
     if asset is not None:
         # Legacy offers with no explicit asset are BTC on Bitcoin, never an EVM token.
         if asset == 'btc-bitcoin':
@@ -822,12 +823,16 @@ def trade_read_payload(trade, owner_id):
     hns = {'asset': 'HNS', 'network': 'Handshake mainnet', 'amount': format_decimal(trade.amount_hns)}
     payment = {'asset': trade.quote_asset, 'network': trade.payment_asset['network_label'],
                'amount': format_decimal(trade.quote_total)}
+    escrow = (trade.terms_snapshot or {}).get('escrow')
+    if escrow and owner_is_seller:
+        hns['amount'] = escrow['deposit']
     hns_txid = trade.alice_lock_txid
     quote_txid = trade.bob_lock_txid
     hns_valid = bool(hns_txid and re.fullmatch(r'[0-9a-fA-F]{64}', hns_txid))
     quote_pattern = r'0x[0-9a-fA-F]{64}' if trade.payment_asset.get('chain_id') else r'[0-9a-fA-F]{64}'
     quote_valid = bool(quote_txid and re.fullmatch(quote_pattern, quote_txid))
     return {
+        **agent_terms(escrow),
         'id': trade.id, 'offer_id': trade.offer_id, 'room_url': f'/p2p/trades/{trade.id}',
         'role': 'HNS seller' if owner_is_seller else 'HNS buyer',
         'send': hns if owner_is_seller else payment, 'receive': payment if owner_is_seller else hns,
@@ -844,7 +849,7 @@ def trade_read_payload(trade, owner_id):
         'unrecognized_transaction_ids_present': bool((hns_txid and not hns_valid) or (quote_txid and not quote_valid)),
         'created_at': trade.created_at.isoformat() + 'Z' if trade.created_at else None,
         'updated_at': trade.updated_at.isoformat() + 'Z' if trade.updated_at else None,
-        'checklist': [
+        'checklist': ['Simulation only. Do not send funds or provide payment instructions.'] if escrow else [
             'Ask the human owner to review the room; this API cannot perform trade actions.',
             'Confirm the frozen amount, payment network, exact token contract and recipient with the counterparty.',
             'Have the human verify receipt, transaction success, amount and confirmations on the correct chain.',
